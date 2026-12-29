@@ -40,4 +40,31 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
+          ./gradlew assembleDebug assemblePreview --stacktrace
+
+      - name: Check isolated preview and privacy constraints
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/preview/app-preview-unsigned.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/aapt" dump badging "$apk" > badging.txt
+          head -1 badging.txt
+          grep -q "package: name='com.local.myledger.preview'" badging.txt
+          grep -q '清爽记账·测试' badging.txt
+          if grep -Eq 'application-debuggable|android.permission.INTERNET' badging.txt; then exit 1; fi
+          "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > manifest.txt
+          grep -q 'com.local.myledger.PaymentNotificationListener' manifest.txt
+          grep -q 'android.permission.BIND_NOTIFICATION_LISTENER_SERVICE' manifest.txt
+          if unzip -Z1 "$apk" | grep -Ei 'miaomiao|[.]xlsx$|[.]keystore$|[.]p12$'; then exit 1; fi
+          sha256sum "$apk"
+
+      - name: Keep unsigned preview for local signing
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-preview
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            android/app/build/outputs/apk/preview/app-preview-unsigned.apk
+            badging.txt
+            manifest.txt
