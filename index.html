@@ -907,9 +907,10 @@
 
         <section style="background:#eef2ff;padding:14px;border-radius:16px;margin-bottom:12px;color:#312e81;font-size:13px">
           <b>旧版账本迁移 · {{ transactions.length }} 笔</b>
-          <p style="line-height:1.6;margin:6px 0">请核对笔数，再导出到手机「下载」目录。导入测试版后核实账单和余额，暂勿删除旧版。</p>
-          <button class="btn-block btn-primary" style="margin:8px 0" @click="exportJSON">导出加密备份</button>
-          <p role="status">{{ exportStatus }}</p>
+          <p style="line-height:1.6;margin:6px 0">请核对笔数。Android 10 及以上默认直接保存至 Download（下载）。导入测试版后核实账单和余额，暂勿删除旧版。</p>
+          <button class="btn-block btn-primary" style="margin:8px 0" @click="exportJSON(false)">导出加密备份</button>
+          <button class="pill-btn" @click="exportJSON(true)">自选保存位置</button>
+          <p style="margin-top:8px;word-break:break-all" role="status">{{ exportStatus }}</p>
         </section>
         <!-- Pending Auto-Detected Payments Banner -->
         <div v-if="pendingPayments.length > 0" class="pending-banner" @click="openPendingConfirmModal">
@@ -1993,7 +1994,7 @@
             备份文件完整包含账单明细、账户余额、预算及定时任务，换机或重装前建议先导出保存。
           </p>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-            <button class="btn-block btn-primary" style="margin: 0; font-size: 0.85rem; padding: 10px;" @click="exportJSON">📥 导出加密备份</button>
+            <button class="btn-block btn-primary" style="margin: 0; font-size: 0.85rem; padding: 10px;" @click="exportJSON(false)">📥 导出加密备份</button>
             <button class="btn-block btn-secondary" style="margin: 0; font-size: 0.85rem; padding: 10px;" @click="triggerImportJSON">📤 导入恢复数据</button>
             <button class="btn-block btn-secondary" style="margin: 0; font-size: 0.85rem; padding: 10px;" @click="exportCSV">📊 导出明文 CSV</button>
             <button class="btn-block btn-secondary" style="margin: 0; font-size: 0.85rem; padding: 10px;" @click="resetSampleData">🔄 载入示例数据</button>
@@ -3480,7 +3481,7 @@
           defaultAccount: defaultAutoAccountId.value
         });
         let exporting = false;
-        const exportJSON = async () => {
+        const exportJSON = async (picker = false) => {
           if (exporting) return;
           if (!localStorage.getItem('ledger_transactions') || transactions.value.length === 0) {
             alert('未检测到已保存的账单，请确认是原手机、原应用。请勿卸载。');
@@ -3488,15 +3489,16 @@
           }
           exporting = true;
           showSettingsModal.value = false;
-          exportStatus.value = '等待设置密码和选择保存位置…';
+          exportStatus.value = '正在准备加密备份…';
           try {
             const data = snapshot();
             const count = data.transactions.length;
             const encrypted = await Vault.backup(JSON.stringify({...data, exportAt:new Date().toISOString()}));
             if (!encrypted) { exportStatus.value = '已取消导出'; return; }
             if (!getAutoLedgerPlugin()?.exportFile) throw Error('系统文件保存组件不可用');
-            await Vault.download(encrypted);
-            exportStatus.value = '已保存并回读校验 ' + count + ' 笔账单。请在测试版「设置」中导入加密备份。';
+            const file = await Vault.download(encrypted, false, picker);
+            if (!(file?.bytes > 0)) throw Error('没有收到有效的保存结果，请勿卸载');
+            exportStatus.value = '已保存并回读校验 ' + count + ' 笔账单 · ' + file.bytes + ' 字节 · ' + file.location;
           } catch (error) {
             exportStatus.value = error.message || '导出未完成，请重试';
           } finally { exporting = false; }
