@@ -1987,7 +1987,7 @@
           <div style="font-weight: 700; font-size: 0.92rem; color: #0F172A; margin-bottom: 4px;">💾 备份导出与恢复</div>
           <p style="font-size: 0.75rem; color: #64748B; margin-bottom: 12px; line-height: 1.4;">
             <button v-if="isNativeAutoLedger" class="pill-btn" @click="exportJSON(true)">自选保存位置</button>
-            <span style="display:block;word-break:break-all;color:#334155" role="status">{{ exportStatus }}</span>
+            <span v-if="exportStatus" style="display:block;padding:10px;margin:8px 0;background:#e0e7ff;border-radius:10px;word-break:break-all;font-size:14px;color:#312e81" role="status">{{ exportStatus }}</span>
             备份含账单、余额、预算及定时任务。换机前请导出加密备份，妥善保管密码。可导入旧版 JSON。
           </p>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
@@ -3542,19 +3542,35 @@
           const file = event.target.files[0];
           if (!file) return;
           event.target.value = '';
-          try {
-            const imported = await Vault.restore(JSON.parse(await file.text()));
-            if (!imported) return;
-            if (!Array.isArray(imported.transactions)) throw Error();
-            const next = {...snapshot(), ...imported};
-            if (!valid(next)) throw Error();
-            if (!confirm('将以备份中的 ' + next.transactions.length + ' 笔账单替换当前账本，确认恢复？')) return;
-            const text = JSON.stringify(next);
-            await Vault.save(text);
-            await Vault.verify(text);
-            applySnapshot(next);
-            showToast('恢复成功');
-          } catch { showToast('请检查密码、备份格式和存储空间'); }
+          const status = message => { exportStatus.value = file.name + ' · ' + message; };
+          status('正在读取备份…');
+          let raw, obj, imported;
+          try { raw = await file.text(); }
+          catch { status('无法读取文件，请先下载到手机本地再选择。'); return; }
+          if (!raw.trim()) {
+            status('空文件（0 B 或没有内容），未导入。请回旧版重新导出，选择有字节数的新文件。');
+            return;
+          }
+          try { obj = JSON.parse(raw); }
+          catch { status('文件损坏或不是 JSON 备份，未导入。'); return; }
+          if (!obj || typeof obj !== 'object' || (obj.format && obj.format !== 'ledger.backup.v1')) {
+            status('不支持的备份格式，未导入。'); return;
+          }
+          try { imported = await Vault.restore(obj); }
+          catch { status('解密失败，请确认备份密码正确、文件完整。未修改原账本。'); return; }
+          if (!imported) { status('已取消导入。'); return; }
+          const next = {...snapshot(), ...imported};
+          if (!Array.isArray(imported.transactions) || !valid(next)) {
+            status('账单或账户字段不完整，未导入。'); return;
+          }
+          if (!confirm('将以备份中的 ' + next.transactions.length + ' 笔账单替换当前账本，确认恢复？')) {
+            status('已取消替换。'); return;
+          }
+          const text = JSON.stringify(next);
+          try { await Vault.save(text); await Vault.verify(text); }
+          catch { status('未能确认本机保存结果，请保留备份，重新打开账本核对。'); return; }
+          applySnapshot(next);
+          status('恢复成功，共 ' + next.transactions.length + ' 笔账单、' + next.accounts.length + ' 个账户。');
         };
         const exportCSV = async () => {
           if (!confirm('CSV 包含明文账单，任何拿到文件的人都能读取。继续导出？')) return;
