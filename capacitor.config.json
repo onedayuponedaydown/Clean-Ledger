@@ -1,8 +1,13 @@
 {
   "appId": "com.local.myledger",
-  "appName": "清爽记账",
+  "appName": "\u6e05\u723d\u8bb0\u8d26",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"
+  },
+  "loggingBehavior": "none",
+  "android": {
+    "webContentsDebuggingEnabled": false,
+    "allowMixedContent": false
   }
 }

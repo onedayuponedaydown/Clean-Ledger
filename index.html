@@ -14,8 +14,17 @@
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
 
-  <!-- Local Vue 3 & Miaomiao Data -->
+  <!-- Local assets -->
   <script src="lib/vue.global.js"></script>
+  <script src="lib/vault.js"></script>
+  <style>
+    #app[aria-busy=true], #passwordLayer[hidden], #locked[hidden] { display:none!important }
+    #passwordLayer, #locked { position:fixed; inset:0; z-index:100000; display:grid; place-items:center; padding:20px; background:#eef2ff }
+    #passwordLayer { z-index:100001 }
+    #passwordForm, #locked section { width:min(100%,360px); background:white; padding:24px; border-radius:20px; box-shadow:0 12px 40px #1e293b15; color:#1e293b }
+    #passwordForm input { width:100%; margin:12px 0 0; border:1px solid #cbd5e1; padding:12px; border-radius:10px; font-size:16px }
+    #passwordForm small { display:block; margin-top:8px; color:#475569 }
+  </style>
 
 
   <style>
@@ -862,7 +871,18 @@
   </style>
 </head>
 <body>
-  <div id="app">
+  <div id="locked"><section><h3>清爽记账</h3><p id="lockText">正在打开加密账本…</p><button class="btn-block btn-primary" onclick="location.reload()">重新解锁</button></section></div>
+  <div id="passwordLayer" hidden>
+    <form id="passwordForm" role="dialog" aria-modal="true" onsubmit="return false">
+      <h3></h3><small></small>
+      <input name="password" type="password" required placeholder="输入密码" maxlength="256">
+      <input name="repeatPassword" type="password" autocomplete="new-password" placeholder="再次输入密码" maxlength="256">
+      <button class="btn-block btn-primary" type="submit">确定</button>
+      <button class="btn-block btn-secondary" name="cancelButton" type="button">取消</button>
+    </form>
+  </div>
+  <div id="app" aria-busy="true">
+    <div id="saveWarning" hidden style="position:fixed;top:0;left:0;right:0;z-index:99999;background:#991b1b;color:white;padding:12px">加密保存失败，请先导出加密备份，暂勿关闭页面。</div>
     <!-- Toast message -->
     <div v-if="toast" class="toast-msg">{{ toast }}</div>
 
@@ -1966,16 +1986,17 @@
         <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 16px; padding: 14px; margin-bottom: 14px;">
           <div style="font-weight: 700; font-size: 0.92rem; color: #0F172A; margin-bottom: 4px;">💾 备份导出与恢复</div>
           <p style="font-size: 0.75rem; color: #64748B; margin-bottom: 12px; line-height: 1.4;">
-            备份文件完整包含账单明细、账户余额、预算及定时任务，换机或重装前建议先导出保存。
+            备份含账单、余额、预算及定时任务。换机前请导出加密备份，妥善保管密码。可导入旧版 JSON。
           </p>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-            <button class="btn-block btn-primary" style="margin: 0; font-size: 0.85rem; padding: 10px;" @click="exportJSON">📥 导出数据备份</button>
+            <button class="btn-block btn-primary" style="margin: 0; font-size: 0.85rem; padding: 10px;" @click="exportJSON">📥 导出加密备份</button>
             <button class="btn-block btn-secondary" style="margin: 0; font-size: 0.85rem; padding: 10px;" @click="triggerImportJSON">📤 导入恢复数据</button>
-            <button class="btn-block btn-secondary" style="margin: 0; font-size: 0.85rem; padding: 10px;" @click="exportCSV">📊 导出Excel流水</button>
+            <button class="btn-block btn-secondary" style="margin: 0; font-size: 0.85rem; padding: 10px;" @click="exportCSV">📊 导出明文 CSV</button>
             <button class="btn-block btn-secondary" style="margin: 0; font-size: 0.85rem; padding: 10px;" @click="resetSampleData">🔄 载入示例数据</button>
           </div>
         </div>
 
+        <p style="font-size:12px;color:#64748b;margin:10px 0">仅限个人免费使用，禁止商用。账本保存在本机。通知识别可选，系统授权后应用可读取通知，请按需开启。</p>
         <!-- PWA 安装指南 -->
         <div style="margin-bottom: 14px; padding: 14px; background: #F0FDF4; border-radius: 16px; border: 1px solid #BBF7D0;">
           <div style="font-weight: 700; color: #166534; font-size: 0.88rem; margin-bottom: 6px;">📱 手机桌面使用指引</div>
@@ -2257,7 +2278,7 @@
         const pendingPayments = ref([]);
         const showPendingConfirmModal = ref(false);
         const pendingConfirmForm = ref(null);
-        const defaultAutoAccountId = ref(localStorage.getItem('ledger_default_auto_account') || 'smart');
+        const defaultAutoAccountId = ref('smart');
         const autoLedgerStatus = ref({ granted: false, postNotificationGranted: true });
         const showAutoDebugLogs = ref(false);
         const autoDebugLogs = ref([]);
@@ -2370,44 +2391,57 @@
           setTimeout(() => { toast.value = ''; }, 2200);
         };
 
-        // LocalStorage save & load
-        const saveData = () => {
+        let ready = false;
+        const snapshot = () => ({
+          transactions: transactions.value, accounts: accounts.value,
+          budget: budgetData.value, recurringTasks: recurringTasks.value,
+          defaultAccount: defaultAutoAccountId.value
+        });
+        const applySnapshot = data => {
+          transactions.value = data.transactions;
+          accounts.value = data.accounts;
+          budgetData.value = data.budget;
+          recurringTasks.value = data.recurringTasks;
+          defaultAutoAccountId.value = data.defaultAccount || 'smart';
+        };
+        const valid = data => data && Array.isArray(data.transactions) &&
+          data.transactions.every(t => t && typeof t.date === 'string' && ['expense','income','transfer'].includes(t.type) &&
+            Number.isFinite(t.amount) && (t.remark == null || typeof t.remark === 'string')) &&
+          Array.isArray(data.accounts) && data.accounts.every(a => a && typeof a.name === 'string' && Number.isFinite(a.balance)) &&
+          data.budget && typeof data.budget.categoryLimits === 'object' && data.budget.categoryLimits &&
+          Array.isArray(data.recurringTasks) && data.recurringTasks.every(r => r && typeof r.name === 'string' && Number.isFinite(r.amount));
+        const saveData = async () => {
+          if (!ready) return false;
           try {
-            localStorage.setItem('ledger_transactions', JSON.stringify(transactions.value));
-            localStorage.setItem('ledger_accounts', JSON.stringify(accounts.value));
-            localStorage.setItem('ledger_budget', JSON.stringify(budgetData.value));
-            localStorage.setItem('ledger_recurring', JSON.stringify(recurringTasks.value));
-          } catch (e) {
-            console.error('Storage error', e);
+            await Vault.save(JSON.stringify(snapshot()));
+            return true;
+          } catch {
+            document.getElementById('saveWarning').hidden = false;
+            return false;
           }
         };
-
-        const loadData = () => {
-          try {
-            const savedT = localStorage.getItem('ledger_transactions');
-            const savedA = localStorage.getItem('ledger_accounts');
-            const savedB = localStorage.getItem('ledger_budget');
-            const savedR = localStorage.getItem('ledger_recurring');
-
-            transactions.value = savedT ? JSON.parse(savedT) : SAMPLE_TRANSACTIONS;
-            accounts.value = savedA ? JSON.parse(savedA) : INITIAL_ACCOUNTS;
-            if (savedB) budgetData.value = JSON.parse(savedB);
-            recurringTasks.value = savedR ? JSON.parse(savedR) : [
-              { id: 'rec_1', name: '每月房租', type: 'expense', amount: 2800, category: '日常居家', accountId: 'cmb', frequency: 'monthly', dayOfMonth: 20, remark: '每月20日固定房租', lastExecutedDate: '2026-10-20' }
-            ];
-          } catch (e) {
-            transactions.value = SAMPLE_TRANSACTIONS;
-            accounts.value = INITIAL_ACCOUNTS;
-            recurringTasks.value = [];
+        const loadData = async () => {
+          const raw = await Vault.load();
+          const legacy = ['ledger_transactions','ledger_accounts','ledger_budget','ledger_recurring','ledger_default_auto_account'];
+          const old = (i, fallback) => localStorage.getItem(legacy[i]) === null ? fallback : JSON.parse(localStorage.getItem(legacy[i]));
+          const data = raw ? JSON.parse(raw) : {
+            transactions:old(0,[]),
+            accounts:old(1, INITIAL_ACCOUNTS.map(a=>({...a,balance:0,remark:''}))),
+            budget:old(2,budgetData.value), recurringTasks:old(3,[]),
+            defaultAccount:localStorage.getItem(legacy[4]) || 'smart'
+          };
+          if (!valid(data)) throw Error('数据格式异常');
+          if (!raw) {
+            const text = JSON.stringify(data);
+            await Vault.save(text);
+            await Vault.verify(text);
           }
+          legacy.forEach(name => localStorage.removeItem(name));
+          applySnapshot(data);
+          ready = true;
         };
-
-        // Auto-Ledger (Notification Listener + One-Tap Card Confirm)
-        const saveAutoLedgerPrefs = () => {
-          try {
-            localStorage.setItem('ledger_default_auto_account', defaultAutoAccountId.value);
-            showToast('默认自动记账账户已保存');
-          } catch (e) {}
+        const saveAutoLedgerPrefs = async () => {
+          if (await saveData()) showToast('默认自动记账账户已保存');
         };
 
         const guessCategoryFromText = (text, type) => {
@@ -2512,8 +2546,8 @@
           try {
             const res = await plugin.getPendingPayments();
             const items = (res && Array.isArray(res.items)) ? res.items : [];
-            pendingPayments.value = items;
-            if (autoOpen && items.length > 0 && !showPendingConfirmModal.value) {
+            pendingPayments.value = items.filter(item => !transactions.value.some(t => t.paymentId === item.id));
+            if (autoOpen && pendingPayments.value.length > 0 && !showPendingConfirmModal.value) {
               openPendingConfirmModal();
             }
           } catch (e) {}
@@ -2626,6 +2660,7 @@
           }
           const record = {
             id: 't_auto_' + Date.now(),
+            paymentId: pendingConfirmForm.value.id,
             type: pendingConfirmForm.value.type,
             amount: Number(amt.toFixed(2)),
             category: pendingConfirmForm.value.category,
@@ -2633,10 +2668,15 @@
             date: pendingConfirmForm.value.date || getLocalDateStr(),
             remark: (pendingConfirmForm.value.remark || '').trim()
           };
+          if (transactions.value.some(t => t.paymentId === record.paymentId)) return;
           applyBalanceDelta(record, 1);
           transactions.value.unshift(record);
-          saveData();
-          const handledId = pendingConfirmForm.value.id;
+          if (!await saveData()) {
+            transactions.value = transactions.value.filter(t => t.id !== record.id);
+            applyBalanceDelta(record, -1);
+            return;
+          }
+          const handledId = record.paymentId;
           await advancePendingQueue(handledId);
           showToast('⚡ 已快速入账！');
         };
@@ -2648,8 +2688,19 @@
           showToast('已忽略该条识别记录');
         };
 
-        onMounted(() => {
-          loadData();
+        onMounted(async () => {
+          try {
+            await loadData();
+          } catch (err) {
+            document.getElementById('lockText').textContent = !crypto.subtle ? '需要 HTTPS 或 localhost' : '无法打开账本。请检查密码或设备密钥，原数据未被重置。';
+            return;
+          }
+          document.getElementById('app').removeAttribute('aria-busy');
+          document.getElementById('locked').hidden = true;
+          window.addEventListener('ledger-unlocked', () => {
+            refreshAutoLedgerPermission();
+            syncPendingPayments(true);
+          });
           checkRecurringTasks();
           refreshAutoLedgerPermission();
           syncPendingPayments(true);
@@ -2674,7 +2725,7 @@
             }
           });
 
-          if ('serviceWorker' in navigator) {
+          if (!plugin && 'serviceWorker' in navigator) {
             navigator.serviceWorker.register('./sw.js').catch(() => {});
           }
         });
@@ -3448,70 +3499,41 @@
         };
 
         // Data Export & Import (includes recurringTasks)
-        const exportJSON = () => {
-          const data = {
-            transactions: transactions.value,
-            accounts: accounts.value,
-            budget: budgetData.value,
-            recurringTasks: recurringTasks.value,
-            exportAt: new Date().toISOString()
-          };
-          const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `清爽记账_备份_${getLocalDateStr()}.json`;
-          a.click();
-          URL.revokeObjectURL(url);
-          showToast('数据备份已导出下载');
+        const exportJSON = async () => {
+          try {
+            const encrypted = await Vault.backup(JSON.stringify({...snapshot(), exportAt:new Date().toISOString()}));
+            if (encrypted) await Vault.download(encrypted);
+          } catch { showToast('备份未导出'); }
         };
-
-        const triggerImportJSON = () => {
-          fileInput.value.click();
-        };
-
-        const handleFileImport = (event) => {
+        const triggerImportJSON = () => fileInput.value.click();
+        const handleFileImport = async event => {
           const file = event.target.files[0];
           if (!file) return;
-          const reader = new FileReader();
-          reader.onload = (e) => {
-            try {
-              const data = JSON.parse(e.target.result);
-              if (data.transactions && Array.isArray(data.transactions)) {
-                transactions.value = data.transactions;
-                if (data.accounts) accounts.value = data.accounts;
-                if (data.budget) budgetData.value = data.budget;
-                if (Array.isArray(data.recurringTasks)) recurringTasks.value = data.recurringTasks;
-                saveData();
-                showToast('数据恢复成功！');
-              } else {
-                showToast('导入失败：文件格式不正确');
-              }
-            } catch (err) {
-              showToast('导入失败：JSON解析错误');
-            } finally {
-              event.target.value = '';
-            }
-          };
-          reader.readAsText(file);
+          event.target.value = '';
+          try {
+            const imported = await Vault.restore(JSON.parse(await file.text()));
+            if (!imported) return;
+            if (!Array.isArray(imported.transactions)) throw Error();
+            const next = {...snapshot(), ...imported};
+            if (!valid(next)) throw Error();
+            if (!confirm('将以备份中的 ' + next.transactions.length + ' 笔账单替换当前账本，确认恢复？')) return;
+            const text = JSON.stringify(next);
+            await Vault.save(text);
+            await Vault.verify(text);
+            applySnapshot(next);
+            showToast('恢复成功');
+          } catch { showToast('请检查密码、备份格式和存储空间'); }
         };
-
-        const exportCSV = () => {
-          let csv = '\uFEFF日期,类型,分类,金额,账户,备注\n';
-          transactions.value.forEach(t => {
-            const typeText = t.type === 'expense' ? '支出' : (t.type === 'income' ? '收入' : '转账');
-            const accName = getAccountName(t.accountId);
-            const remark = (t.remark || '').replace(/,/g, '，');
-            csv += `${t.date},${typeText},${t.category},${t.amount},${accName},"${remark}"\n`;
-          });
-          const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `账单流水_${getLocalDateStr()}.csv`;
-          a.click();
-          URL.revokeObjectURL(url);
-          showToast('Excel CSV 流水已导出');
+        const exportCSV = async () => {
+          if (!confirm('CSV 包含明文账单，任何拿到文件的人都能读取。继续导出？')) return;
+          const field = value => {
+            const text = String(value ?? '');
+            return '"' + (/^\s*[=+@-]/.test(text) ? "'" : '') + text.replaceAll('"','""') + '"';
+          };
+          const rows = transactions.value.map(t => [t.date,t.type === 'expense' ? '支出' : t.type === 'income' ? '收入' : '转账',
+            t.category,t.amount,getAccountName(t.accountId),t.remark].map(field).join(','));
+          try { await Vault.download('\uFEFF日期,类型,分类,金额,账户,备注\n'+rows.join('\n'),true); }
+          catch { showToast('流水未导出'); }
         };
 
         const resetSampleData = () => {

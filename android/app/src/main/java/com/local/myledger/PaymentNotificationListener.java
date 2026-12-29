@@ -8,7 +8,6 @@ import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -148,7 +147,7 @@ public class PaymentNotificationListener extends NotificationListenerService {
             item.put("timestamp", now);
 
             enqueuePending(this, item);
-            appendDebugLog(this, sourceLabel, "", "已识别 ¥" + String.format(Locale.US, "%.2f", amount));
+            appendDebugLog(this, sourceLabel, "", "已识别，等待选卡");
             AutoLedgerPlugin.notifyPaymentDetected(item);
             showConfirmNotification(item);
         } catch (Exception e) {
@@ -281,13 +280,12 @@ public class PaymentNotificationListener extends NotificationListenerService {
     }
 
     public static synchronized void appendDebugLog(Context context, String source, String rawText, String result) {
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         try {
-            JSONArray existing = new JSONArray(prefs.getString(KEY_DEBUG_LOGS, "[]"));
+            JSONArray existing = new JSONArray(SecureStore.read(context, KEY_DEBUG_LOGS, "[]"));
             JSONObject entry = new JSONObject();
             entry.put("time", new SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(new Date()));
             entry.put("source", source);
-            entry.put("text", rawText.length() > 80 ? rawText.substring(0, 80) : rawText);
+            entry.put("text", "");
             entry.put("result", result);
 
             JSONArray updated = new JSONArray();
@@ -295,23 +293,19 @@ public class PaymentNotificationListener extends NotificationListenerService {
             for (int i = 0; i < existing.length() && updated.length() < MAX_DEBUG_LOGS; i++) {
                 updated.put(existing.get(i));
             }
-            prefs.edit().putString(KEY_DEBUG_LOGS, updated.toString()).apply();
+            SecureStore.write(context, KEY_DEBUG_LOGS, updated.toString());
         } catch (Exception ignored) {
         }
     }
 
-    public static synchronized void enqueuePending(Context context, JSONObject item) {
-        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        try {
-            JSONArray existing = new JSONArray(prefs.getString(KEY_PENDING, "[]"));
+    public static synchronized void enqueuePending(Context context, JSONObject item) throws Exception {
+            JSONArray existing = new JSONArray(SecureStore.read(context, KEY_PENDING, "[]"));
             JSONArray updated = new JSONArray();
             updated.put(item);
             for (int i = 0; i < existing.length() && updated.length() < MAX_PENDING; i++) {
                 updated.put(existing.get(i));
             }
-            prefs.edit().putString(KEY_PENDING, updated.toString()).apply();
-        } catch (Exception ignored) {
-        }
+            SecureStore.write(context, KEY_PENDING, updated.toString());
     }
 
     private void showConfirmNotification(JSONObject item) {
@@ -344,15 +338,11 @@ public class PaymentNotificationListener extends NotificationListenerService {
         }
         PendingIntent pi = PendingIntent.getActivity(this, (int) (System.currentTimeMillis() % 100000), intent, flags);
 
-        String typeLabel = "income".equals(item.optString("type")) ? "收入" : "支出";
-        String source = item.optString("source", "支付");
-        String amtStr = String.format(Locale.US, "%.2f", item.optDouble("amount", 0.0));
-        String remark = item.optString("remark", "");
-
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("识别到" + typeLabel + " ¥" + amtStr + "（" + source + "）")
-            .setContentText("点击一键选卡入账 · " + remark)
+            .setContentTitle("清爽记账")
+            .setContentText("有待确认的账单，请解锁后选卡")
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pi);

@@ -5,11 +5,12 @@
   "main": "sw.js",
   "scripts": {
     "start": "node start.js",
-    "build": "mkdir -p dist && cp -r index.html manifest.json sw.js icons lib dist/ && npx cap sync android"
+    "build": "node build.js && npx cap sync android"
   },
   "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "author": "onedayuponedaydown",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "type": "commonjs",
   "dependencies": {
     "@capacitor/core": "^8.5.3",

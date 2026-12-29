@@ -9,7 +9,10 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
+import androidx.activity.result.ActivityResult;
+import com.getcapacitor.annotation.ActivityCallback;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.provider.Settings;
@@ -45,7 +48,7 @@ public class AutoLedgerPlugin extends Plugin {
 
     public static void notifyPaymentDetected(final JSONObject item) {
         final AutoLedgerPlugin instance = activeInstance;
-        if (instance == null || item == null) return;
+        if (instance == null || item == null || !instance.unlocked()) return;
         Runnable task = () -> {
             try {
                 JSObject payload = JSObject.fromJSONObject(item);
@@ -108,71 +111,107 @@ public class AutoLedgerPlugin extends Plugin {
         call.resolve();
     }
 
-    @PluginMethod
-    public void getPendingPayments(PluginCall call) {
-        SharedPreferences prefs = getContext().getSharedPreferences(
-            PaymentNotificationListener.PREFS_NAME,
-            Context.MODE_PRIVATE
-        );
-        String raw = prefs.getString(PaymentNotificationListener.KEY_PENDING, "[]");
-        JSObject ret = new JSObject();
-        try {
-            ret.put("items", new JSArray(raw));
-        } catch (Exception e) {
-            ret.put("items", new JSArray());
-        }
-        call.resolve(ret);
+    private boolean unlocked() {
+        Activity activity = getActivity();
+        return activity instanceof MainActivity && ((MainActivity) activity).isUnlocked();
     }
 
     @PluginMethod
-    public void getDebugLogs(PluginCall call) {
-        SharedPreferences prefs = getContext().getSharedPreferences(
-            PaymentNotificationListener.PREFS_NAME,
-            Context.MODE_PRIVATE
-        );
-        String raw = prefs.getString(PaymentNotificationListener.KEY_DEBUG_LOGS, "[]");
+    public void loadLedger(PluginCall call) {
         JSObject ret = new JSObject();
-        try {
-            ret.put("logs", new JSArray(raw));
-        } catch (Exception e) {
-            ret.put("logs", new JSArray());
+        if (!unlocked()) {
+            ret.put("locked", true);
+            call.resolve(ret);
+            return;
         }
-        call.resolve(ret);
+        try {
+            SecureStore.read(getContext(), PaymentNotificationListener.KEY_PENDING, "[]");
+            SecureStore.read(getContext(), PaymentNotificationListener.KEY_DEBUG_LOGS, "[]");
+            ret.put("data", SecureStore.read(getContext(), "ledger", ""));
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("账本无法解密，原数据已保留");
+        }
+    }
+
+    @PluginMethod
+    public void saveLedger(PluginCall call) {
+        if (!unlocked()) { call.reject("请先解锁"); return; }
+        try {
+            String value = call.getString("data");
+            new JSONObject(value);
+            SecureStore.write(getContext(), "ledger", value);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("加密保存失败");
+        }
+    }
+
+    private void readList(PluginCall call, String key, String field) {
+        if (!unlocked()) { call.reject("请先解锁"); return; }
+        try {
+            JSObject ret = new JSObject();
+            ret.put(field, new JSArray(SecureStore.read(getContext(), key, "[]")));
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("记录读取失败");
+        }
+    }
+
+    @PluginMethod public void getPendingPayments(PluginCall call) {
+        readList(call, PaymentNotificationListener.KEY_PENDING, "items");
+    }
+
+    @PluginMethod public void getDebugLogs(PluginCall call) {
+        readList(call, PaymentNotificationListener.KEY_DEBUG_LOGS, "logs");
     }
 
     @PluginMethod
     public void removePendingPayment(PluginCall call) {
-        String id = call.getString("id");
-        if (id == null || id.isEmpty()) {
-            call.resolve();
-            return;
-        }
-        SharedPreferences prefs = getContext().getSharedPreferences(
-            PaymentNotificationListener.PREFS_NAME,
-            Context.MODE_PRIVATE
-        );
-        try {
-            JSONArray existing = new JSONArray(prefs.getString(PaymentNotificationListener.KEY_PENDING, "[]"));
-            JSONArray kept = new JSONArray();
-            for (int i = 0; i < existing.length(); i++) {
-                JSONObject obj = existing.optJSONObject(i);
-                if (obj != null && !id.equals(obj.optString("id"))) {
-                    kept.put(obj);
+        if (!unlocked()) { call.reject("请先解锁"); return; }
+        synchronized (PaymentNotificationListener.class) {
+            try {
+                String id = call.getString("id");
+                String key = PaymentNotificationListener.KEY_PENDING;
+                JSONArray existing = new JSONArray(SecureStore.read(getContext(), key, "[]"));
+                JSONArray kept = new JSONArray();
+                for (int i = 0; i < existing.length(); i++) {
+                    JSONObject obj = existing.getJSONObject(i);
+                    if (!id.equals(obj.optString("id"))) kept.put(obj);
                 }
+                SecureStore.write(getContext(), key, kept.toString());
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("待确认记录保存失败");
             }
-            prefs.edit().putString(PaymentNotificationListener.KEY_PENDING, kept.toString()).apply();
-        } catch (Exception ignored) {
         }
-        call.resolve();
     }
 
     @PluginMethod
-    public void clearPendingPayments(PluginCall call) {
-        SharedPreferences prefs = getContext().getSharedPreferences(
-            PaymentNotificationListener.PREFS_NAME,
-            Context.MODE_PRIVATE
-        );
-        prefs.edit().putString(PaymentNotificationListener.KEY_PENDING, "[]").apply();
+    public void exportFile(PluginCall call) {
+        if (!unlocked()) { call.reject("请先解锁"); return; }
+        boolean csv = Boolean.TRUE.equals(call.getBoolean("csv"));
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(csv ? "text/csv" : "application/json")
+            .putExtra(Intent.EXTRA_TITLE, csv ? "账单流水.csv" : "清爽记账_加密备份.json");
+        startActivityForResult(call, intent, "writeDocument");
+    }
+
+    @ActivityCallback
+    private void writeDocument(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Intent data = result.getData();
+        if (result.getResultCode() != Activity.RESULT_OK || data == null || data.getData() == null) {
+            call.reject("已取消导出");
+            return;
+        }
+        try (OutputStream out = getContext().getContentResolver().openOutputStream(data.getData(), "wt")) {
+            out.write(call.getString("data").getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            call.reject("文件写入失败");
+            return;
+        }
         call.resolve();
     }
 
