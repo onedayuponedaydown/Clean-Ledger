@@ -11,7 +11,6 @@ import android.content.Context;
 import android.content.Intent;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.annotation.ActivityCallback;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -191,11 +190,34 @@ public class AutoLedgerPlugin extends Plugin {
     public void exportFile(PluginCall call) {
         if (!unlocked()) { call.reject("请先解锁"); return; }
         boolean csv = Boolean.TRUE.equals(call.getBoolean("csv"));
+        String text = call.getString("data");
+        if (text == null || text.isEmpty()) { call.reject("没有可写入的内容"); return; }
+        if (!csv) {
+            try {
+                JSONObject envelope = new JSONObject(text);
+                if (!"ledger.backup.v1".equals(envelope.getString("format")) ||
+                    envelope.getString("data").isEmpty()) throw new IllegalArgumentException();
+            } catch (Exception e) {
+                call.reject("加密备份内容无效，未创建文件");
+                return;
+            }
+        }
+        if (!csv && Build.VERSION.SDK_INT >= 29 && !Boolean.TRUE.equals(call.getBoolean("picker"))) {
+            try {
+                call.resolve(BackupWriter.download(getContext().getContentResolver(), text.getBytes(StandardCharsets.UTF_8)));
+            } catch (Exception e) {
+                call.reject("写入下载目录失败，请选用其他保存位置（" + e.getClass().getSimpleName() + "）");
+            }
+            return;
+        }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType(csv ? "text/csv" : "application/json")
-            .putExtra(Intent.EXTRA_TITLE, csv ? "账单流水.csv" : "清爽记账_加密备份.json");
-        startActivityForResult(call, intent, "writeDocument");
+            .putExtra(Intent.EXTRA_TITLE, BackupWriter.filename(csv));
+        getActivity().runOnUiThread(() -> {
+            try { startActivityForResult(call, intent, "writeDocument"); }
+            catch (RuntimeException e) { call.reject("无法打开系统文件选择器"); }
+        });
     }
 
     @ActivityCallback
@@ -206,13 +228,16 @@ public class AutoLedgerPlugin extends Plugin {
             call.reject("已取消导出");
             return;
         }
-        try (OutputStream out = getContext().getContentResolver().openOutputStream(data.getData(), "wt")) {
-            out.write(call.getString("data").getBytes(StandardCharsets.UTF_8));
-        } catch (Exception e) {
-            call.reject("文件写入失败");
-            return;
-        }
-        call.resolve();
+        getBridge().execute(() -> {
+            try {
+                byte[] payload = call.getString("data").getBytes(StandardCharsets.UTF_8);
+                android.content.ContentResolver resolver = getContext().getContentResolver();
+                BackupWriter.writeVerified(resolver, data.getData(), payload);
+                call.resolve(BackupWriter.report(resolver, data.getData(), payload.length, false));
+            } catch (Exception e) {
+                call.reject("写入或回读失败，不能使用此文件（" + e.getClass().getSimpleName() + "）");
+            }
+        });
     }
 
     @PluginMethod
