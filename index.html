@@ -871,7 +871,6 @@
   </style>
 </head>
 <body>
-  <div id="locked"><section><h3>清爽记账</h3><p id="lockText">正在打开加密账本…</p><button class="btn-block btn-primary" onclick="location.reload()">重新解锁</button></section></div>
   <div id="passwordLayer" hidden>
     <form id="passwordForm" role="dialog" aria-modal="true" onsubmit="return false">
       <h3></h3><small></small>
@@ -881,8 +880,7 @@
       <button class="btn-block btn-secondary" name="cancelButton" type="button">取消</button>
     </form>
   </div>
-  <div id="app" aria-busy="true">
-    <div id="saveWarning" hidden style="position:fixed;top:0;left:0;right:0;z-index:99999;background:#991b1b;color:white;padding:12px">加密保存失败，请先导出加密备份，暂勿关闭页面。</div>
+  <div id="app">
     <!-- Toast message -->
     <div v-if="toast" class="toast-msg">{{ toast }}</div>
 
@@ -907,6 +905,12 @@
           </div>
         </div>
 
+        <section style="background:#eef2ff;padding:14px;border-radius:16px;margin-bottom:12px;color:#312e81;font-size:13px">
+          <b>旧版账本迁移 · {{ transactions.length }} 笔</b>
+          <p style="line-height:1.6;margin:6px 0">请核对笔数，再导出到手机「下载」目录。导入测试版后核实账单和余额，暂勿删除旧版。</p>
+          <button class="btn-block btn-primary" style="margin:8px 0" @click="exportJSON">导出加密备份</button>
+          <p role="status">{{ exportStatus }}</p>
+        </section>
         <!-- Pending Auto-Detected Payments Banner -->
         <div v-if="pendingPayments.length > 0" class="pending-banner" @click="openPendingConfirmModal">
           <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
@@ -1986,7 +1990,7 @@
         <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 16px; padding: 14px; margin-bottom: 14px;">
           <div style="font-weight: 700; font-size: 0.92rem; color: #0F172A; margin-bottom: 4px;">💾 备份导出与恢复</div>
           <p style="font-size: 0.75rem; color: #64748B; margin-bottom: 12px; line-height: 1.4;">
-            备份含账单、余额、预算及定时任务。换机前请导出加密备份，妥善保管密码。可导入旧版 JSON。
+            备份文件完整包含账单明细、账户余额、预算及定时任务，换机或重装前建议先导出保存。
           </p>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
             <button class="btn-block btn-primary" style="margin: 0; font-size: 0.85rem; padding: 10px;" @click="exportJSON">📥 导出加密备份</button>
@@ -1996,7 +2000,6 @@
           </div>
         </div>
 
-        <p style="font-size:12px;color:#64748b;margin:10px 0">仅限个人免费使用，禁止商用。账本保存在本机。通知识别可选，系统授权后应用可读取通知，请按需开启。</p>
         <!-- PWA 安装指南 -->
         <div style="margin-bottom: 14px; padding: 14px; background: #F0FDF4; border-radius: 16px; border: 1px solid #BBF7D0;">
           <div style="font-weight: 700; color: #166534; font-size: 0.88rem; margin-bottom: 6px;">📱 手机桌面使用指引</div>
@@ -2228,6 +2231,7 @@
         const filterType = ref('all');
         const searchQuery = ref('');
         const toast = ref('');
+        const exportStatus = ref('未导出。迁移包仅供临时使用，原账本仍按旧版方式保存。');
 
         // Local timezone date helpers (fix UTC off-by-one bug in UTC+8 mornings)
         const getLocalDateStr = (d = new Date()) => {
@@ -2278,7 +2282,7 @@
         const pendingPayments = ref([]);
         const showPendingConfirmModal = ref(false);
         const pendingConfirmForm = ref(null);
-        const defaultAutoAccountId = ref('smart');
+        const defaultAutoAccountId = ref(localStorage.getItem('ledger_default_auto_account') || 'smart');
         const autoLedgerStatus = ref({ granted: false, postNotificationGranted: true });
         const showAutoDebugLogs = ref(false);
         const autoDebugLogs = ref([]);
@@ -2391,57 +2395,44 @@
           setTimeout(() => { toast.value = ''; }, 2200);
         };
 
-        let ready = false;
-        const snapshot = () => ({
-          transactions: transactions.value, accounts: accounts.value,
-          budget: budgetData.value, recurringTasks: recurringTasks.value,
-          defaultAccount: defaultAutoAccountId.value
-        });
-        const applySnapshot = data => {
-          transactions.value = data.transactions;
-          accounts.value = data.accounts;
-          budgetData.value = data.budget;
-          recurringTasks.value = data.recurringTasks;
-          defaultAutoAccountId.value = data.defaultAccount || 'smart';
-        };
-        const valid = data => data && Array.isArray(data.transactions) &&
-          data.transactions.every(t => t && typeof t.date === 'string' && ['expense','income','transfer'].includes(t.type) &&
-            Number.isFinite(t.amount) && (t.remark == null || typeof t.remark === 'string')) &&
-          Array.isArray(data.accounts) && data.accounts.every(a => a && typeof a.name === 'string' && Number.isFinite(a.balance)) &&
-          data.budget && typeof data.budget.categoryLimits === 'object' && data.budget.categoryLimits &&
-          Array.isArray(data.recurringTasks) && data.recurringTasks.every(r => r && typeof r.name === 'string' && Number.isFinite(r.amount));
-        const saveData = async () => {
-          if (!ready) return false;
+        // LocalStorage save & load
+        const saveData = () => {
           try {
-            await Vault.save(JSON.stringify(snapshot()));
+            localStorage.setItem('ledger_transactions', JSON.stringify(transactions.value));
+            localStorage.setItem('ledger_accounts', JSON.stringify(accounts.value));
+            localStorage.setItem('ledger_budget', JSON.stringify(budgetData.value));
+            localStorage.setItem('ledger_recurring', JSON.stringify(recurringTasks.value));
+          } catch (e) {
+            console.error('Storage error', e);
+          }
+        };
+
+        const loadData = () => {
+          try {
+            const savedT = localStorage.getItem('ledger_transactions');
+            const savedA = localStorage.getItem('ledger_accounts');
+            const savedB = localStorage.getItem('ledger_budget');
+            const savedR = localStorage.getItem('ledger_recurring');
+
+            transactions.value = savedT ? JSON.parse(savedT) : [];
+            accounts.value = savedA ? JSON.parse(savedA) : INITIAL_ACCOUNTS;
+            if (savedB) budgetData.value = JSON.parse(savedB);
+            recurringTasks.value = savedR ? JSON.parse(savedR) : [];
+            if (!Array.isArray(transactions.value) || !Array.isArray(accounts.value) || !Array.isArray(recurringTasks.value)) throw Error();
+            if (!savedT) exportStatus.value = '没有找到旧版账单，请勿卸载或清除数据。';
             return true;
           } catch {
-            document.getElementById('saveWarning').hidden = false;
+            document.getElementById('app').textContent = '旧账本读取失败，已停止写入。请保留旧版数据。';
             return false;
           }
         };
-        const loadData = async () => {
-          const raw = await Vault.load();
-          const legacy = ['ledger_transactions','ledger_accounts','ledger_budget','ledger_recurring','ledger_default_auto_account'];
-          const old = (i, fallback) => localStorage.getItem(legacy[i]) === null ? fallback : JSON.parse(localStorage.getItem(legacy[i]));
-          const data = raw ? JSON.parse(raw) : {
-            transactions:old(0,[]),
-            accounts:old(1, INITIAL_ACCOUNTS.map(a=>({...a,balance:0,remark:''}))),
-            budget:old(2,budgetData.value), recurringTasks:old(3,[]),
-            defaultAccount:localStorage.getItem(legacy[4]) || 'smart'
-          };
-          if (!valid(data)) throw Error('数据格式异常');
-          if (!raw) {
-            const text = JSON.stringify(data);
-            await Vault.save(text);
-            await Vault.verify(text);
-          }
-          legacy.forEach(name => localStorage.removeItem(name));
-          applySnapshot(data);
-          ready = true;
-        };
-        const saveAutoLedgerPrefs = async () => {
-          if (await saveData()) showToast('默认自动记账账户已保存');
+
+        // Auto-Ledger (Notification Listener + One-Tap Card Confirm)
+        const saveAutoLedgerPrefs = () => {
+          try {
+            localStorage.setItem('ledger_default_auto_account', defaultAutoAccountId.value);
+            showToast('默认自动记账账户已保存');
+          } catch (e) {}
         };
 
         const guessCategoryFromText = (text, type) => {
@@ -2546,8 +2537,8 @@
           try {
             const res = await plugin.getPendingPayments();
             const items = (res && Array.isArray(res.items)) ? res.items : [];
-            pendingPayments.value = items.filter(item => !transactions.value.some(t => t.paymentId === item.id));
-            if (autoOpen && pendingPayments.value.length > 0 && !showPendingConfirmModal.value) {
+            pendingPayments.value = items;
+            if (autoOpen && items.length > 0 && !showPendingConfirmModal.value) {
               openPendingConfirmModal();
             }
           } catch (e) {}
@@ -2660,7 +2651,6 @@
           }
           const record = {
             id: 't_auto_' + Date.now(),
-            paymentId: pendingConfirmForm.value.id,
             type: pendingConfirmForm.value.type,
             amount: Number(amt.toFixed(2)),
             category: pendingConfirmForm.value.category,
@@ -2668,15 +2658,10 @@
             date: pendingConfirmForm.value.date || getLocalDateStr(),
             remark: (pendingConfirmForm.value.remark || '').trim()
           };
-          if (transactions.value.some(t => t.paymentId === record.paymentId)) return;
           applyBalanceDelta(record, 1);
           transactions.value.unshift(record);
-          if (!await saveData()) {
-            transactions.value = transactions.value.filter(t => t.id !== record.id);
-            applyBalanceDelta(record, -1);
-            return;
-          }
-          const handledId = record.paymentId;
+          saveData();
+          const handledId = pendingConfirmForm.value.id;
           await advancePendingQueue(handledId);
           showToast('⚡ 已快速入账！');
         };
@@ -2688,22 +2673,12 @@
           showToast('已忽略该条识别记录');
         };
 
-        onMounted(async () => {
-          try {
-            await loadData();
-          } catch (err) {
-            document.getElementById('lockText').textContent = !crypto.subtle ? '需要 HTTPS 或 localhost' : '无法打开账本。请检查密码或设备密钥，原数据未被重置。';
-            return;
-          }
-          document.getElementById('app').removeAttribute('aria-busy');
-          document.getElementById('locked').hidden = true;
-          window.addEventListener('ledger-unlocked', () => {
-            refreshAutoLedgerPermission();
-            syncPendingPayments(true);
-          });
-          checkRecurringTasks();
+        onMounted(() => {
+          if (!loadData()) return;
+          // Never trigger scheduled balance changes just by opening the migration build.
+          window.addEventListener('ledger-unlocked', () => syncPendingPayments(false));
           refreshAutoLedgerPermission();
-          syncPendingPayments(true);
+          syncPendingPayments(false);
 
           const plugin = getAutoLedgerPlugin();
           if (plugin && typeof plugin.addListener === 'function') {
@@ -2721,12 +2696,12 @@
           document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {
               refreshAutoLedgerPermission();
-              syncPendingPayments(true);
+              syncPendingPayments(false);
             }
           });
 
-          if (!plugin && 'serviceWorker' in navigator) {
-            navigator.serviceWorker.register('./sw.js').catch(() => {});
+          if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.getRegistrations().then(list => list.forEach(r => r.unregister())).catch(() => {});
           }
         });
 
@@ -3499,11 +3474,32 @@
         };
 
         // Data Export & Import (includes recurringTasks)
+        const snapshot = () => ({
+          transactions: transactions.value, accounts: accounts.value,
+          budget: budgetData.value, recurringTasks: recurringTasks.value,
+          defaultAccount: defaultAutoAccountId.value
+        });
+        let exporting = false;
         const exportJSON = async () => {
+          if (exporting) return;
+          if (!localStorage.getItem('ledger_transactions') || transactions.value.length === 0) {
+            alert('未检测到已保存的账单，请确认是原手机、原应用。请勿卸载。');
+            return;
+          }
+          exporting = true;
+          showSettingsModal.value = false;
+          exportStatus.value = '等待设置密码和选择保存位置…';
           try {
-            const encrypted = await Vault.backup(JSON.stringify({...snapshot(), exportAt:new Date().toISOString()}));
-            if (encrypted) await Vault.download(encrypted);
-          } catch { showToast('备份未导出'); }
+            const data = snapshot();
+            const count = data.transactions.length;
+            const encrypted = await Vault.backup(JSON.stringify({...data, exportAt:new Date().toISOString()}));
+            if (!encrypted) { exportStatus.value = '已取消导出'; return; }
+            if (!getAutoLedgerPlugin()?.exportFile) throw Error('系统文件保存组件不可用');
+            await Vault.download(encrypted);
+            exportStatus.value = '已保存并回读校验 ' + count + ' 笔账单。请在测试版「设置」中导入加密备份。';
+          } catch (error) {
+            exportStatus.value = error.message || '导出未完成，请重试';
+          } finally { exporting = false; }
         };
         const triggerImportJSON = () => fileInput.value.click();
         const handleFileImport = async event => {
@@ -3515,12 +3511,13 @@
             if (!imported) return;
             if (!Array.isArray(imported.transactions)) throw Error();
             const next = {...snapshot(), ...imported};
-            if (!valid(next)) throw Error();
+            if (!Array.isArray(next.accounts) || !next.budget || !Array.isArray(next.recurringTasks)) throw Error();
             if (!confirm('将以备份中的 ' + next.transactions.length + ' 笔账单替换当前账本，确认恢复？')) return;
-            const text = JSON.stringify(next);
-            await Vault.save(text);
-            await Vault.verify(text);
-            applySnapshot(next);
+            transactions.value = next.transactions;
+            accounts.value = next.accounts;
+            budgetData.value = next.budget;
+            recurringTasks.value = next.recurringTasks;
+            saveData();
             showToast('恢复成功');
           } catch { showToast('请检查密码、备份格式和存储空间'); }
         };
@@ -3614,6 +3611,7 @@
           filterType,
           searchQuery,
           toast,
+          exportStatus,
           currentYear,
           currentMonth,
           transactions,

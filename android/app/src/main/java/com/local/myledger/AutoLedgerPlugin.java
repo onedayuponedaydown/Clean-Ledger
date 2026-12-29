@@ -12,6 +12,8 @@ import android.content.Intent;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.annotation.ActivityCallback;
 import java.io.OutputStream;
+import java.io.InputStream;
+import java.security.MessageDigest;
 import java.nio.charset.StandardCharsets;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -206,10 +208,24 @@ public class AutoLedgerPlugin extends Plugin {
             call.reject("已取消导出");
             return;
         }
+        byte[] payload = call.getString("data").getBytes(StandardCharsets.UTF_8);
         try (OutputStream out = getContext().getContentResolver().openOutputStream(data.getData(), "wt")) {
-            out.write(call.getString("data").getBytes(StandardCharsets.UTF_8));
+            out.write(payload);
         } catch (Exception e) {
-            call.reject("文件写入失败");
+            call.reject("写入失败，请选择手机本地下载目录");
+            return;
+        }
+        try (InputStream in = getContext().getContentResolver().openInputStream(data.getData())) {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1) digest.update(buf, 0, n);
+            if (!MessageDigest.isEqual(digest.digest(), digest.digest(payload))) {
+                call.reject("文件校验失败，请重新导出");
+                return;
+            }
+        } catch (Exception e) {
+            call.reject("无法核对文件，请重试并选择手机本地下载目录");
             return;
         }
         call.resolve();

@@ -3,7 +3,8 @@
   "appName": "\u6e05\u723d\u8bb0\u8d26",
   "webDir": "dist",
   "server": {
-    "androidScheme": "https"
+    "androidScheme": "https",
+    "appStartPath": "/index.html?migration=1"
   },
   "loggingBehavior": "none",
   "android": {
