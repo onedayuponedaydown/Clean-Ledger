@@ -1935,6 +1935,28 @@
               🧪 模拟支付测试
             </button>
           </div>
+
+          <div v-if="isNativeAutoLedger" style="margin-top: 10px;">
+            <button
+              type="button"
+              style="border: none; background: transparent; color: #4338CA; font-size: 0.75rem; font-weight: 700; cursor: pointer; padding: 2px 0;"
+              @click="toggleAutoDebugLogs"
+            >
+              {{ showAutoDebugLogs ? '▼ 收起通知监听日志' : '▶ 查看最近通知监听日志（排查用）' }}
+            </button>
+            <div v-if="showAutoDebugLogs" style="margin-top: 6px; background: #FFFFFF; border-radius: 10px; border: 1px solid #C7D2FE; padding: 8px; max-height: 150px; overflow-y: auto; font-size: 0.72rem; color: #334155;">
+              <div v-if="autoDebugLogs.length === 0" style="color: #94A3B8; text-align: center; padding: 6px 0;">
+                暂无监听记录（若已付款但此处为空，请检查系统是否关闭或重置了「通知使用权」）
+              </div>
+              <div v-for="(log, idx) in autoDebugLogs" :key="idx" style="padding: 5px 0; border-bottom: 1px solid #F1F5F9;">
+                <div style="display: flex; justify-content: space-between; font-weight: 700;">
+                  <span>{{ log.source }} · {{ log.result }}</span>
+                  <span style="color: #94A3B8; font-weight: 400;">{{ log.time }}</span>
+                </div>
+                <div style="color: #64748B; word-break: break-all; margin-top: 2px;">{{ log.text }}</div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- 数据备份与恢复 -->
@@ -2244,6 +2266,8 @@
         const pendingConfirmForm = ref(null);
         const defaultAutoAccountId = ref(localStorage.getItem('ledger_default_auto_account') || 'smart');
         const autoLedgerStatus = ref({ granted: false, postNotificationGranted: true });
+        const showAutoDebugLogs = ref(false);
+        const autoDebugLogs = ref([]);
         const getAutoLedgerPlugin = () => window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AutoLedger ? window.Capacitor.Plugins.AutoLedger : null;
         const isNativeAutoLedger = computed(() => Boolean(getAutoLedgerPlugin()));
         const budgetEditModal = ref({
@@ -2518,6 +2542,17 @@
           try {
             await plugin.requestPostNotificationPermission();
             setTimeout(refreshAutoLedgerPermission, 800);
+          } catch (e) {}
+        };
+
+        const toggleAutoDebugLogs = async () => {
+          showAutoDebugLogs.value = !showAutoDebugLogs.value;
+          if (!showAutoDebugLogs.value) return;
+          const plugin = getAutoLedgerPlugin();
+          if (!plugin || typeof plugin.getDebugLogs !== 'function') return;
+          try {
+            const res = await plugin.getDebugLogs();
+            autoDebugLogs.value = (res && Array.isArray(res.logs)) ? res.logs : [];
           } catch (e) {}
         };
 
@@ -3571,6 +3606,9 @@
           pendingConfirmForm,
           defaultAutoAccountId,
           autoLedgerStatus,
+          showAutoDebugLogs,
+          autoDebugLogs,
+          toggleAutoDebugLogs,
           isNativeAutoLedger,
           saveAutoLedgerPrefs,
           openPendingConfirmModal,

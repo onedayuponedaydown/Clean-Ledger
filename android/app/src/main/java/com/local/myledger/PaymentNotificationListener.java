@@ -27,14 +27,22 @@ public class PaymentNotificationListener extends NotificationListenerService {
 
     public static final String PREFS_NAME = "auto_ledger_prefs";
     public static final String KEY_PENDING = "pending_records";
+    public static final String KEY_DEBUG_LOGS = "debug_logs";
     private static final String CHANNEL_ID = "auto_ledger_confirm_channel";
     private static final int MAX_PENDING = 50;
+    private static final int MAX_DEBUG_LOGS = 15;
 
     private static final Pattern AMOUNT_PATTERN_CURRENCY = Pattern.compile(
         "(?:[¥￥]|RMB|人民币)\\s*([0-9]+(?:,[0-9]{3})*(?:\\.[0-9]{1,2})?)"
     );
     private static final Pattern AMOUNT_PATTERN_YUAN = Pattern.compile(
         "([0-9]+(?:,[0-9]{3})*(?:\\.[0-9]{1,2})?)\\s*元"
+    );
+    private static final Pattern AMOUNT_PATTERN_AFTER_KEYWORD = Pattern.compile(
+        "(?:已支付|支付成功|支付|付款|支出|消费|扣款|扣费|收款|到账|入账|收入|退款|转出|转入|金额)\\s*[:：]?\\s*(?:[¥￥]|RMB|人民币)?\\s*([0-9]+(?:,[0-9]{3})*(?:\\.[0-9]{1,2})?)"
+    );
+    private static final Pattern AMOUNT_PATTERN_DECIMAL_FALLBACK = Pattern.compile(
+        "(?<![0-9])([0-9]+(?:,[0-9]{3})*\\.[0-9]{1,2})(?![0-9])"
     );
     private static final Pattern MERCHANT_PATTERN = Pattern.compile(
         "(?:收款方|商户|付款给|向|在)[:：]?\\s*([^，,。；;\\s\\n]{2,20})"
@@ -63,10 +71,16 @@ public class PaymentNotificationListener extends NotificationListenerService {
         String sourceLabel = resolveSourceLabel(pkg, fullText);
         if (sourceLabel == null) return;
 
-        if (!looksLikePayment(pkg, fullText)) return;
+        if (!looksLikePayment(pkg, fullText)) {
+            appendDebugLog(this, sourceLabel, fullText, "跳过(非支付关键词)");
+            return;
+        }
 
-        Double amount = extractAmount(fullText);
-        if (amount == null || amount <= 0.0 || amount > 10000000.0) return;
+        Double amount = extractAmount(pkg, fullText);
+        if (amount == null || amount <= 0.0 || amount > 10000000.0) {
+            appendDebugLog(this, sourceLabel, fullText, "跳过(未提取到金额)");
+            return;
+        }
 
         long now = System.currentTimeMillis();
         String sig = pkg + "|" + String.format(Locale.US, "%.2f", amount) + "|" + body;
@@ -93,6 +107,7 @@ public class PaymentNotificationListener extends NotificationListenerService {
             item.put("timestamp", now);
 
             enqueuePending(this, item);
+            appendDebugLog(this, sourceLabel, fullText, "已识别 ¥" + String.format(Locale.US, "%.2f", amount));
             AutoLedgerPlugin.notifyPaymentDetected(item);
             showConfirmNotification(item);
         } catch (Exception ignored) {
@@ -130,7 +145,8 @@ public class PaymentNotificationListener extends NotificationListenerService {
             return containsAny(
                 text,
                 "微信支付", "微信收款", "付款成功", "已支付", "支付成功",
-                "扣费成功", "扣款成功", "收款到账", "转账已收款", "消费", "支出"
+                "支付：", "支付:", "付款：", "付款:",
+                "扣费成功", "扣款成功", "收款到账", "转账已收款", "消费", "支出", "退款"
             );
         }
         return containsAny(
@@ -151,7 +167,7 @@ public class PaymentNotificationListener extends NotificationListenerService {
         return false;
     }
 
-    private Double extractAmount(String text) {
+    private Double extractAmount(String pkg, String text) {
         Matcher m1 = AMOUNT_PATTERN_CURRENCY.matcher(text);
         if (m1.find()) {
             return parseAmountString(m1.group(1));
@@ -159,6 +175,16 @@ public class PaymentNotificationListener extends NotificationListenerService {
         Matcher m2 = AMOUNT_PATTERN_YUAN.matcher(text);
         if (m2.find()) {
             return parseAmountString(m2.group(1));
+        }
+        Matcher m3 = AMOUNT_PATTERN_AFTER_KEYWORD.matcher(text);
+        if (m3.find()) {
+            return parseAmountString(m3.group(1));
+        }
+        if ("com.tencent.mm".equals(pkg) || "com.eg.android.AlipayGphone".equals(pkg) || "com.unionpay".equals(pkg)) {
+            Matcher m4 = AMOUNT_PATTERN_DECIMAL_FALLBACK.matcher(text);
+            if (m4.find()) {
+                return parseAmountString(m4.group(1));
+            }
         }
         return null;
     }
@@ -187,6 +213,26 @@ public class PaymentNotificationListener extends NotificationListenerService {
             cleaned = cleaned.substring(0, 26) + "…";
         }
         return cleaned.isEmpty() ? (sourceLabel + "消费") : cleaned;
+    }
+
+    public static synchronized void appendDebugLog(Context context, String source, String rawText, String result) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        try {
+            JSONArray existing = new JSONArray(prefs.getString(KEY_DEBUG_LOGS, "[]"));
+            JSONObject entry = new JSONObject();
+            entry.put("time", new SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(new Date()));
+            entry.put("source", source);
+            entry.put("text", rawText.length() > 80 ? rawText.substring(0, 80) : rawText);
+            entry.put("result", result);
+
+            JSONArray updated = new JSONArray();
+            updated.put(entry);
+            for (int i = 0; i < existing.length() && updated.length() < MAX_DEBUG_LOGS; i++) {
+                updated.put(existing.get(i));
+            }
+            prefs.edit().putString(KEY_DEBUG_LOGS, updated.toString()).apply();
+        } catch (Exception ignored) {
+        }
     }
 
     public static synchronized void enqueuePending(Context context, JSONObject item) {

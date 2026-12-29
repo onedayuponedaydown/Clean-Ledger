@@ -1,6 +1,7 @@
 package com.local.myledger;
 
 import android.Manifest;
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -40,12 +41,21 @@ public class AutoLedgerPlugin extends Plugin {
         super.handleOnDestroy();
     }
 
-    public static void notifyPaymentDetected(JSONObject item) {
-        if (activeInstance == null || item == null) return;
-        try {
-            JSObject payload = JSObject.fromJSONObject(item);
-            activeInstance.notifyListeners("paymentDetected", payload);
-        } catch (Exception ignored) {
+    public static void notifyPaymentDetected(final JSONObject item) {
+        final AutoLedgerPlugin instance = activeInstance;
+        if (instance == null || item == null) return;
+        Runnable task = () -> {
+            try {
+                JSObject payload = JSObject.fromJSONObject(item);
+                instance.notifyListeners("paymentDetected", payload);
+            } catch (Exception ignored) {
+            }
+        };
+        Activity activity = instance.getActivity();
+        if (activity != null) {
+            activity.runOnUiThread(task);
+        } else {
+            task.run();
         }
     }
 
@@ -111,6 +121,22 @@ public class AutoLedgerPlugin extends Plugin {
             ret.put("items", new JSArray(raw));
         } catch (Exception e) {
             ret.put("items", new JSArray());
+        }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getDebugLogs(PluginCall call) {
+        SharedPreferences prefs = getContext().getSharedPreferences(
+            PaymentNotificationListener.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        String raw = prefs.getString(PaymentNotificationListener.KEY_DEBUG_LOGS, "[]");
+        JSObject ret = new JSObject();
+        try {
+            ret.put("logs", new JSArray(raw));
+        } catch (Exception e) {
+            ret.put("logs", new JSArray());
         }
         call.resolve(ret);
     }
