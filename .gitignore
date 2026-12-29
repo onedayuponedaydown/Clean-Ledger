@@ -2,3 +2,13 @@ node_modules/
 dist/
 .DS_Store
 *.log
+*.keystore
+*.jks
+*.p12
+*.xlsx
+*.csv
+*.bundle
+*.env
+*备份*.json
+喵喵*.json
+lib/miaomiao*

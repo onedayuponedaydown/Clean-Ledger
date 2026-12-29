@@ -1,10 +1,9 @@
-const CACHE_NAME = 'ledger-cache-v2';
+const CACHE_NAME = 'ledger-cache-v3';
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './lib/vue.global.js',
-  './lib/miaomiao.data.js',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png'
@@ -22,7 +21,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) => {
       return Promise.all(
         keys.map((key) => {
-          if (key !== CACHE_NAME) {
+          if (key.startsWith('ledger-cache-') && key !== CACHE_NAME) {
             return caches.delete(key);
           }
         })

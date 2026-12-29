@@ -16,7 +16,7 @@
 
   <!-- Local Vue 3 & Miaomiao Data -->
   <script src="lib/vue.global.js"></script>
-  <script src="lib/miaomiao.data.js"></script>
+
 
   <style>
     :root {
@@ -1976,22 +1976,12 @@
           </div>
         </div>
 
-        <!-- 喵喵记账专属数据通道 -->
-        <div style="margin-bottom: 14px; padding: 14px; background: #ECFDF5; border-radius: 16px; border: 1.5px solid #A7F3D0;">
-          <div style="font-weight: 700; color: #065F46; font-size: 0.9rem; margin-bottom: 4px;">🐾 喵喵记账专属数据通道 (629笔已就绪)</div>
-          <p style="font-size: 0.75rem; color: #047857; margin-bottom: 10px; line-height: 1.4;">已自动提取历史记账数据，无需翻找文件，点击下方按钮即可一键导入。</p>
-          <div style="display: flex; gap: 8px;">
-            <button class="btn-block btn-primary" style="margin: 0; font-size: 0.84rem; padding: 10px;" @click="loadMiaomiaoData">🚀 一键载入629笔历史</button>
-            <a href="喵喵记账_全部账单明细.xlsx" download="喵喵记账_全部账单明细.xlsx" class="btn-block btn-secondary" style="margin: 0; font-size: 0.84rem; padding: 10px; text-decoration: none; text-align: center;">📊 下载Excel</a>
-          </div>
-        </div>
-
         <!-- PWA 安装指南 -->
         <div style="margin-bottom: 14px; padding: 14px; background: #F0FDF4; border-radius: 16px; border: 1px solid #BBF7D0;">
           <div style="font-weight: 700; color: #166534; font-size: 0.88rem; margin-bottom: 6px;">📱 手机桌面使用指引</div>
           <p style="font-size: 0.76rem; color: #15803D; line-height: 1.5;">
             1. 在手机浏览器中打开网页，点击菜单「<b>添加到主屏幕</b>」或「<b>安装应用</b>」<br>
-            2. 或直接安装 GitHub Releases 自动构建的最新安卓 APK，数据本地离线保存。
+            2. 仅安装可信来源的安卓签名版 APK。
           </p>
         </div>
 
@@ -3524,23 +3514,6 @@
           showToast('Excel CSV 流水已导出');
         };
 
-        const loadMiaomiaoData = () => {
-          if (window.MIAOMIAO_DATA && window.MIAOMIAO_DATA.transactions) {
-            transactions.value = window.MIAOMIAO_DATA.transactions;
-            saveData();
-            showToast('🎉 成功载入 629 笔喵喵记账历史！');
-          } else {
-            fetch('喵喵记账_导入清爽记账.json')
-              .then(res => res.json())
-              .then(data => {
-                transactions.value = data.transactions;
-                saveData();
-                showToast('🎉 成功载入 629 笔喵喵记账历史！');
-              })
-              .catch(() => showToast('未能读取到喵喵记账数据'));
-          }
-        };
-
         const resetSampleData = () => {
           if (!confirm('将载入体验演示数据，现有账本将被重置为演示样本，是否继续？')) return;
           transactions.value = JSON.parse(JSON.stringify(SAMPLE_TRANSACTIONS));
@@ -3724,7 +3697,7 @@
           handleFileImport,
           exportCSV,
           resetSampleData,
-          loadMiaomiaoData,
+
           clearAllDataPrompt,
           showMonthPickerModal,
           pickerYear,

@@ -1,8 +1,6 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const os = require('os');
-const qrcode = require('qrcode-terminal');
 
 const PORT = 3000;
 const MIME_TYPES = {
@@ -18,10 +16,13 @@ const MIME_TYPES = {
 };
 
 const server = http.createServer((req, res) => {
-  let reqPath = decodeURIComponent(req.url.split('?')[0]);
-  if (reqPath === '/' || reqPath === '') reqPath = '/index.html';
-
-  const filePath = path.join(__dirname, reqPath);
+  const reqPath = req.url.split('?')[0];
+  const allowed = new Set(['/','/index.html','/manifest.json','/sw.js','/lib/vue.global.js','/lib/vault.js','/icons/icon.svg','/icons/icon-192.png','/icons/icon-512.png']);
+  if (!allowed.has(reqPath)) {
+    res.writeHead(404);
+    return res.end();
+  }
+  const filePath = path.join(__dirname, reqPath === '/' ? 'index.html' : reqPath);
   const ext = path.extname(filePath).toLowerCase();
 
   fs.readFile(filePath, (err, content) => {
@@ -43,32 +44,4 @@ const server = http.createServer((req, res) => {
   });
 });
 
-function getLocalIp() {
-  const nets = os.networkInterfaces();
-  for (const name of Object.keys(nets)) {
-    for (const net of nets[name]) {
-      if (net.family === 'IPv4' && !net.internal && !net.address.startsWith('127.')) {
-        return net.address;
-      }
-    }
-  }
-  return 'localhost';
-}
-
-server.listen(PORT, '0.0.0.0', () => {
-  const ip = getLocalIp();
-  const localUrl = `http://localhost:${PORT}`;
-  const lanUrl = `http://${ip}:${PORT}`;
-
-  console.log('\n======================================================');
-  console.log('   🎉 清爽记账 (My Ledger App) 本地服务已启动！');
-  console.log('======================================================\n');
-  console.log(`💻 电脑端访问:  ${localUrl}`);
-  console.log(`📱 手机端访问:  ${lanUrl}`);
-  console.log('\n📱 手机与电脑在同一 Wi-Fi 下时，微信或浏览器扫描下方二维码即可秒开：\n');
-
-  qrcode.generate(lanUrl, { small: true });
-
-  console.log('\n💡 提示: 在手机浏览器中点击「添加到主屏幕」即可生成独立桌面 App，免去下载安装 APK，体验更轻快更省电！');
-  console.log('======================================================\n');
-});
+server.listen(PORT, '127.0.0.1', () => console.log('http://localhost:' + PORT));
