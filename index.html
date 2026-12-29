@@ -42,6 +42,11 @@
       user-select: none;
     }
 
+    input, textarea, select {
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
     body {
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
       background-color: #0F172A;
@@ -610,11 +615,41 @@
       transition: all 0.15s ease;
       border: 1px solid transparent;
     }
+    .tag-chip.frequent {
+      background: #ECFDF5;
+      color: #047857;
+      border-color: #A7F3D0;
+      font-weight: 600;
+    }
     .tag-chip:active, .tag-chip.active {
-      background: #DCFCE7;
-      color: #065F46;
-      border-color: #86EFAC;
+      background: #10B981;
+      color: #FFFFFF;
+      border-color: #10B981;
       font-weight: 700;
+    }
+    .inline-search-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: #FFFFFF;
+      border: 1.5px solid #E2E8F0;
+      border-radius: 14px;
+      padding: 8px 12px;
+      margin-bottom: 14px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+    }
+    .inline-search-bar:focus-within {
+      border-color: #10B981;
+      box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.12);
+    }
+    .inline-search-input {
+      flex: 1;
+      border: none;
+      background: transparent;
+      font-size: 0.88rem;
+      color: #0F172A;
+      outline: none;
+      min-width: 0;
     }
 
     /* Icon & Color Pickers for Accounts */
@@ -809,8 +844,9 @@
             </div>
             <button class="nav-arrow-btn" @click="nextMonth" title="下个月">▶</button>
           </div>
-          <div style="font-size: 0.78rem; color: #64748B;">
-            累计记账 <b>{{ transactions.length }}</b> 笔
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span style="font-size: 0.76rem; color: #64748B;">共 <b>{{ transactions.length }}</b> 笔</span>
+            <button class="nav-arrow-btn" @click="showSettingsModal = true" title="设置与数据备份">⚙️</button>
           </div>
         </div>
 
@@ -838,7 +874,35 @@
           <button class="pill-btn" :class="{ active: filterType === 'expense' }" @click="filterType = 'expense'">仅支出</button>
           <button class="pill-btn" :class="{ active: filterType === 'income' }" @click="filterType = 'income'">仅收入</button>
           <button class="pill-btn" :class="{ active: filterType === 'transfer' }" @click="filterType = 'transfer'">转账</button>
-          <button class="pill-btn" @click="promptSearch">{{ searchQuery ? `搜索: "${searchQuery}" ✕` : '🔍 搜索备注' }}</button>
+          <button class="pill-btn" :class="{ active: showSearchBar || searchQuery }" @click="toggleSearchBar">
+            {{ searchQuery ? `🔍 "${searchQuery}"` : '🔍 搜索' }}
+          </button>
+        </div>
+
+        <!-- Inline Search Bar -->
+        <div v-if="showSearchBar" class="inline-search-bar">
+          <span style="font-size: 0.9rem; color: #64748B;">🔍</span>
+          <input
+            type="text"
+            class="inline-search-input"
+            v-model="searchQuery"
+            placeholder="搜索备注、分类或金额..."
+          >
+          <button
+            v-if="searchQuery"
+            type="button"
+            style="border: none; background: none; color: #94A3B8; font-size: 0.85rem; cursor: pointer; padding: 2px 4px;"
+            @click="searchQuery = ''"
+          >✕</button>
+          <button
+            type="button"
+            class="pill-btn"
+            :class="{ active: searchAllMonths }"
+            style="padding: 4px 10px; font-size: 0.72rem;"
+            @click="searchAllMonths = !searchAllMonths"
+          >
+            {{ searchAllMonths ? '全部月份' : '仅本月' }}
+          </button>
         </div>
 
         <!-- Empty State -->
@@ -1040,8 +1104,11 @@
           </div>
           
           <div style="margin-top: 14px; padding: 12px; background: #F8FAFC; border-radius: 12px; font-size: 0.8rem; color: #475569; display: flex; justify-content: space-between;">
-            <span>💡 距离月末还有 <b>{{ remainingDaysInMonth }}</b> 天</span>
-            <span>日均可用上限: <b>¥{{ formatNumber(dailyBudgetAllowance) }}</b></span>
+            <span v-if="monthRelation === 'past'">💡 该月已结束</span>
+            <span v-else-if="monthRelation === 'future'">💡 该月共 <b>{{ remainingDaysInMonth }}</b> 天</span>
+            <span v-else>💡 距离月末还有 <b>{{ remainingDaysInMonth }}</b> 天</span>
+            <span v-if="monthRelation !== 'past'">日均可用上限: <b>¥{{ formatNumber(dailyBudgetAllowance) }}</b></span>
+            <span v-else>月度结余: <b>¥{{ formatNumber(remainingBudget) }}</b></span>
           </div>
         </div>
 
@@ -1078,7 +1145,10 @@
           <div class="month-picker-btn">
             <span>💳 账户与资产</span>
           </div>
-          <button class="pill-btn active" @click="showAddAccountModal = true">+ 添加账户</button>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <button class="pill-btn active" @click="showAddAccountModal = true">+ 添加账户</button>
+            <button class="pill-btn" @click="showSettingsModal = true">⚙️ 设置</button>
+          </div>
         </div>
 
         <!-- Net Assets Card -->
@@ -1147,41 +1217,7 @@
           </div>
         </div>
 
-        <!-- Data & Settings -->
-        <div class="stat-card">
-          <div class="card-title">⚙️ 数据备份与管理 (完全本地)</div>
-          <p style="font-size: 0.78rem; color: #64748B; margin-bottom: 12px;">
-            您的所有账本数据仅保存在本设备中，无任何云端上传，安全无广告。建议定期导出备份。
-          </p>
-          <div style="margin-bottom: 14px; padding: 14px; background: #ECFDF5; border-radius: 16px; border: 1.5px solid #A7F3D0;">
-            <div style="font-weight: 700; color: #065F46; font-size: 0.92rem; margin-bottom: 4px;">🐾 喵喵记账专属数据通道 (629笔已就绪)</div>
-            <p style="font-size: 0.75rem; color: #047857; margin-bottom: 10px; line-height: 1.4;">已自动为你提取历史记账数据，无需在手机里翻找文件，点下方绿色按钮即可一键导入！</p>
-            <div style="display: flex; gap: 8px;">
-              <button class="btn-block btn-primary" style="margin: 0; font-size: 0.85rem; padding: 10px;" @click="loadMiaomiaoData">🚀 一键载入629笔历史</button>
-              <a href="喵喵记账_全部账单明细.xlsx" download="喵喵记账_全部账单明细.xlsx" class="btn-block btn-secondary" style="margin: 0; font-size: 0.85rem; padding: 10px; text-decoration: none; text-align: center;">📊 下载Excel</a>
-            </div>
-          </div>
-
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-            <button class="btn-block btn-secondary" @click="exportJSON">📥 导出数据备份</button>
-            <button class="btn-block btn-secondary" @click="triggerImportJSON">📤 导入恢复数据</button>
-            <button class="btn-block btn-secondary" @click="exportCSV">📊 导出Excel流水</button>
-            <button class="btn-block btn-secondary" @click="resetSampleData">🔄 载入示例数据</button>
-          </div>
-          <input type="file" ref="fileInput" accept=".json" style="display: none;" @change="handleFileImport">
-
-          <button class="btn-block btn-danger" style="margin-top: 12px;" @click="clearAllDataPrompt">⚠️ 清空所有本地账本数据</button>
-        </div>
-
-        <!-- Android / PWA Guide Banner -->
-        <div class="stat-card" style="background: #F0FDF4; border-color: #BBF7D0;">
-          <div style="font-weight: 700; color: #166534; font-size: 0.9rem; margin-bottom: 6px;">📱 如何在手机上像原生 App 一样使用？</div>
-          <p style="font-size: 0.78rem; color: #15803D; line-height: 1.5;">
-            1. 在手机浏览器（Chrome、Edge、Safari、夸克等）中打开此网页<br>
-            2. 点击浏览器菜单中的「<b>添加到主屏幕</b>」或「<b>安装应用</b>」<br>
-            3. 手机桌面将自动生成应用图标，全屏离线秒开，体验与原生 APK 无异！
-          </p>
-        </div>
+        <input type="file" ref="fileInput" accept=".json" style="display: none;" @change="handleFileImport">
       </div>
     </main>
 
@@ -1212,16 +1248,19 @@
     </nav>
 
     <!-- RECORD / ADD MODAL -->
-    <div v-if="showRecordModal" class="modal-overlay" @click.self="showRecordModal = false">
+    <div v-if="showRecordModal" class="modal-overlay" @click.self="closeRecordModal">
       <div class="sheet-container">
         <!-- Sheet Header -->
         <div class="sheet-header">
-          <div class="type-tab-group">
-            <div class="type-tab" :class="{ active: currentForm.type === 'expense' }" @click="switchFormType('expense')">支出</div>
-            <div class="type-tab" :class="{ active: currentForm.type === 'income' }" @click="switchFormType('income')">收入</div>
-            <div class="type-tab" :class="{ active: currentForm.type === 'transfer' }" @click="switchFormType('transfer')">转账</div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span v-if="editingRecordId" style="font-size: 0.75rem; font-weight: 700; color: #059669; background: #DCFCE7; padding: 3px 8px; border-radius: 8px;">编辑</span>
+            <div class="type-tab-group">
+              <div class="type-tab" :class="{ active: currentForm.type === 'expense' }" @click="switchFormType('expense')">支出</div>
+              <div class="type-tab" :class="{ active: currentForm.type === 'income' }" @click="switchFormType('income')">收入</div>
+              <div class="type-tab" :class="{ active: currentForm.type === 'transfer' }" @click="switchFormType('transfer')">转账</div>
+            </div>
           </div>
-          <button class="close-btn" @click="showRecordModal = false">✕</button>
+          <button class="close-btn" @click="closeRecordModal">✕</button>
         </div>
 
         <!-- Amount & Category Display -->
@@ -1305,16 +1344,16 @@
             <button v-if="currentForm.remark" type="button" style="border: none; background: none; color: #94A3B8; font-size: 0.85rem; cursor: pointer; padding: 2px 6px;" @click="currentForm.remark = ''">✕</button>
           </div>
 
-          <!-- Row 3: 智能分类快捷备注标签 -->
+          <!-- Row 3: 智能记忆与分类快捷备注标签 -->
           <div class="quick-tags-scroll" v-if="currentQuickTags.length > 0">
             <span 
               v-for="tag in currentQuickTags" 
-              :key="tag" 
+              :key="tag.text" 
               class="tag-chip"
-              :class="{ active: currentForm.remark === tag }"
-              @click="currentForm.remark = tag"
+              :class="{ active: currentForm.remark === tag.text, frequent: tag.isFrequent && currentForm.remark !== tag.text }"
+              @click="currentForm.remark = tag.text"
             >
-              {{ tag }}
+              {{ tag.isFrequent ? '★ ' : '' }}{{ tag.text }}
             </span>
           </div>
         </div>
@@ -1334,7 +1373,7 @@
           <button class="key-btn" @click="pressKey('1')">1</button>
           <button class="key-btn" @click="pressKey('2')">2</button>
           <button class="key-btn" @click="pressKey('3')">3</button>
-          <button class="key-btn key-submit" @click="submitRecord">完成</button>
+          <button class="key-btn key-submit" @click="submitRecord">{{ editingRecordId ? '保存' : '完成' }}</button>
 
           <button class="key-btn key-op" @click="pressKey('clear')">C</button>
           <button class="key-btn" @click="pressKey('0')">0</button>
@@ -1356,27 +1395,34 @@
             {{ getCategoryIcon(selectedItem) }}
           </div>
           <div style="font-size: 1.1rem; font-weight: 600;">{{ selectedItem.category }}</div>
-          <div style="font-size: 2.2rem; font-weight: 800; margin-top: 6px;" :class="selectedItem.type === 'expense' ? 'amount-expense' : 'amount-income'">
-            {{ selectedItem.type === 'expense' ? '-' : '+' }}¥{{ formatNumber(selectedItem.amount) }}
+          <div style="font-size: 2.2rem; font-weight: 800; margin-top: 6px;" :class="selectedItem.type === 'expense' ? 'amount-expense' : (selectedItem.type === 'income' ? 'amount-income' : 'amount-transfer')">
+            {{ selectedItem.type === 'expense' ? '-' : (selectedItem.type === 'income' ? '+' : '') }}¥{{ formatNumber(selectedItem.amount) }}
           </div>
         </div>
 
         <div style="background: #F8FAFC; border-radius: 16px; padding: 14px; font-size: 0.88rem; margin-bottom: 20px;">
           <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
-            <span style="color: #64748B;">记录时间</span>
+            <span style="color: #64748B;">记录日期</span>
             <span style="font-weight: 600;">{{ selectedItem.date }}</span>
           </div>
           <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
-            <span style="color: #64748B;">关联账户</span>
+            <span style="color: #64748B;">{{ selectedItem.type === 'transfer' ? '转出账户' : '关联账户' }}</span>
             <span style="font-weight: 600;">{{ getAccountName(selectedItem.accountId) }}</span>
           </div>
-          <div style="display: flex; justify-content: space-between;">
-            <span style="color: #64748B;">备注说明</span>
-            <span style="font-weight: 600;">{{ selectedItem.remark || '无' }}</span>
+          <div v-if="selectedItem.type === 'transfer'" style="display: flex; justify-content: space-between; margin-bottom: 10px;">
+            <span style="color: #64748B;">转入账户</span>
+            <span style="font-weight: 600;">{{ getAccountName(selectedItem.targetAccountId) }}</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; gap: 12px;">
+            <span style="color: #64748B; flex-shrink: 0;">备注说明</span>
+            <span style="font-weight: 600; text-align: right; word-break: break-all;">{{ selectedItem.remark || '无' }}</span>
           </div>
         </div>
 
-        <button class="btn-block btn-danger" @click="deleteItem(selectedItem)">🗑️ 删除这笔记录</button>
+        <div style="display: flex; flex-direction: column; gap: 10px;">
+          <button class="btn-block btn-primary" style="margin: 0;" @click="openEditRecord(selectedItem)">✏️ 编辑这笔记录</button>
+          <button class="btn-block btn-danger" style="margin: 0;" @click="deleteItem(selectedItem)">🗑️ 删除这笔记录</button>
+        </div>
       </div>
     </div>
 
@@ -1601,21 +1647,21 @@
         </div>
 
         <!-- Add Button / Switch to form -->
-        <button v-if="!showAddRecurringForm" class="btn-block btn-primary" style="margin-bottom: 14px;" @click="showAddRecurringForm = true">
+        <button v-if="!showAddRecurringForm" class="btn-block btn-primary" style="margin-bottom: 14px;" @click="openNewRecurringForm">
           ＋ 新增定时扣费/收入任务
         </button>
 
-        <!-- New Recurring Form -->
+        <!-- New / Edit Recurring Form -->
         <div v-if="showAddRecurringForm" style="background: #F8FAFC; border: 1.5px solid #E2E8F0; border-radius: 18px; padding: 16px; margin-bottom: 16px;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-            <span style="font-weight: 700; font-size: 0.95rem; color: #0F172A;">新增定时计划</span>
-            <button type="button" class="close-btn" style="width: 26px; height: 26px; font-size: 0.85rem;" @click="showAddRecurringForm = false">✕</button>
+            <span style="font-weight: 700; font-size: 0.95rem; color: #0F172A;">{{ editingRecId ? '编辑定时计划' : '新增定时计划' }}</span>
+            <button type="button" class="close-btn" style="width: 26px; height: 26px; font-size: 0.85rem;" @click="cancelRecurringForm">✕</button>
           </div>
 
           <!-- Type Switcher -->
           <div class="type-tab-group" style="margin-bottom: 12px;">
-            <div class="type-tab" :class="{ active: newRecForm.type === 'expense' }" @click="newRecForm.type = 'expense'">支出扣费</div>
-            <div class="type-tab" :class="{ active: newRecForm.type === 'income' }" @click="newRecForm.type = 'income'">收入入账</div>
+            <div class="type-tab" :class="{ active: newRecForm.type === 'expense' }" @click="switchRecurringType('expense')">支出扣费</div>
+            <div class="type-tab" :class="{ active: newRecForm.type === 'income' }" @click="switchRecurringType('income')">收入入账</div>
           </div>
 
           <div style="display: flex; flex-direction: column; gap: 10px;">
@@ -1658,9 +1704,9 @@
             </div>
 
             <div v-if="newRecForm.frequency === 'monthly'">
-              <label style="font-size: 0.8rem; font-weight: 600; color: #475569;">每月扣款日 (1 ~ 31 日)</label>
+              <label style="font-size: 0.8rem; font-weight: 600; color: #475569;">每月执行日 (1 ~ 31 日，不足月自动按月末执行)</label>
               <select v-model.number="newRecForm.dayOfMonth" style="width: 100%; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); margin-top: 4px; font-size: 0.85rem; font-weight: 600;">
-                <option v-for="d in 31" :key="d" :value="d">每月 {{ d }} 号</option>
+                <option v-for="d in 31" :key="d" :value="d">每月 {{ d }} 号{{ d >= 29 ? '（不足月按月末）' : '' }}</option>
               </select>
             </div>
 
@@ -1669,7 +1715,7 @@
               <input type="text" v-model="newRecForm.remark" placeholder="如：房东张阿姨、自动续费" style="width: 100%; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); margin-top: 4px; font-size: 0.85rem;">
             </div>
 
-            <button class="btn-block btn-primary" style="margin-top: 8px;" @click="saveNewRecurringTask">💾 保存定时任务</button>
+            <button class="btn-block btn-primary" style="margin-top: 8px;" @click="saveNewRecurringTask">💾 {{ editingRecId ? '保存修改' : '保存定时任务' }}</button>
           </div>
         </div>
 
@@ -1681,28 +1727,43 @@
             <p style="font-size: 0.78rem; margin-top: 4px;">点击上方按钮添加每月房租、工资等定期收支</p>
           </div>
 
-          <div v-for="task in recurringTasks" :key="task.id" class="trans-item" style="padding: 12px; border: 1px solid #E2E8F0; border-radius: 14px; margin-bottom: 10px; background: #FFFFFF;">
+          <div
+            v-for="task in recurringTasks"
+            :key="task.id"
+            class="trans-item"
+            :style="{
+              padding: '12px',
+              border: '1px solid #E2E8F0',
+              borderRadius: '14px',
+              marginBottom: '10px',
+              background: '#FFFFFF',
+              opacity: task.enabled === false ? 0.58 : 1
+            }"
+          >
             <div class="item-icon" :style="{ backgroundColor: task.type === 'expense' ? '#FEE2E2' : '#DCFCE7' }">
               {{ task.type === 'expense' ? '💸' : '💰' }}
             </div>
             <div class="item-info">
-              <div class="item-title">
+              <div class="item-title" style="flex-wrap: wrap;">
                 <span>{{ task.name }}</span>
+                <span v-if="task.enabled === false" class="item-acc-tag" style="background: #FEF3C7; color: #B45309;">已暂停</span>
                 <span class="item-acc-tag" style="background: #EEF2FF; color: #4F46E5;">
-                  {{ task.frequency === 'monthly' ? `每月${task.dayOfMonth}日` : '每日' }}
+                  {{ task.frequency === 'monthly' ? `每月${task.dayOfMonth}日${task.dayOfMonth >= 29 ? '(月末)' : ''}` : '每日' }}
                 </span>
                 <span class="item-acc-tag">{{ getAccountName(task.accountId) }}</span>
               </div>
               <div class="item-remark">
-                {{ task.category }} · {{ task.remark || '定时自动记账' }} · 上次执行: {{ task.lastExecutedDate || '尚未执行' }}
+                {{ task.category }} · {{ task.remark || '定时自动记账' }} · 上次: {{ task.lastExecutedDate || '尚未执行' }}
               </div>
             </div>
-            <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 4px;">
+            <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; margin-left: 8px;">
               <div class="item-amount" :class="task.type === 'expense' ? 'amount-expense' : 'amount-income'">
                 {{ task.type === 'expense' ? '-' : '+' }}¥{{ formatNumber(task.amount) }}
               </div>
-              <div style="display: flex; gap: 4px;">
-                <button class="pill-btn" style="padding: 2px 6px; font-size: 0.68rem;" @click.stop="manualRunTask(task)">立即执行</button>
+              <div style="display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end;">
+                <button class="pill-btn" style="padding: 2px 6px; font-size: 0.68rem;" @click.stop="toggleRecurringTask(task)">{{ task.enabled === false ? '启用' : '暂停' }}</button>
+                <button class="pill-btn" style="padding: 2px 6px; font-size: 0.68rem;" @click.stop="openEditRecurringTask(task)">编辑</button>
+                <button class="pill-btn" style="padding: 2px 6px; font-size: 0.68rem;" @click.stop="manualRunTask(task)">执行</button>
                 <button class="pill-btn" style="padding: 2px 6px; font-size: 0.68rem; color: #EF4444;" @click.stop="deleteRecurringTask(task)">删除</button>
               </div>
             </div>
@@ -1743,6 +1804,78 @@
         <button class="btn-block btn-secondary" style="margin-top: 16px;" @click="selectMonth(new Date().getFullYear(), new Date().getMonth() + 1)">
           📅 跳转到当月 ({{ new Date().getFullYear() }}年{{ new Date().getMonth() + 1 }}月)
         </button>
+      </div>
+    </div>
+
+    <!-- SETTINGS MODAL (数据备份与管理、历史导入、应用设置) -->
+    <div v-if="showSettingsModal" class="modal-overlay" @click.self="showSettingsModal = false">
+      <div class="sheet-container" style="padding: 22px 20px 28px 20px; max-height: 86vh; overflow-y: auto;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
+          <div>
+            <h3 style="font-size: 1.1rem; font-weight: 700;">⚙️ 设置与数据管理</h3>
+            <div style="font-size: 0.75rem; color: #64748B; margin-top: 2px;">所有数据仅保存在本设备，无云端上传</div>
+          </div>
+          <button class="close-btn" @click="showSettingsModal = false">✕</button>
+        </div>
+
+        <!-- 数据备份与恢复 -->
+        <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 16px; padding: 14px; margin-bottom: 14px;">
+          <div style="font-weight: 700; font-size: 0.92rem; color: #0F172A; margin-bottom: 4px;">💾 备份导出与恢复</div>
+          <p style="font-size: 0.75rem; color: #64748B; margin-bottom: 12px; line-height: 1.4;">
+            备份文件完整包含账单明细、账户余额、预算及定时任务，换机或重装前建议先导出保存。
+          </p>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+            <button class="btn-block btn-primary" style="margin: 0; font-size: 0.85rem; padding: 10px;" @click="exportJSON">📥 导出数据备份</button>
+            <button class="btn-block btn-secondary" style="margin: 0; font-size: 0.85rem; padding: 10px;" @click="triggerImportJSON">📤 导入恢复数据</button>
+            <button class="btn-block btn-secondary" style="margin: 0; font-size: 0.85rem; padding: 10px;" @click="exportCSV">📊 导出Excel流水</button>
+            <button class="btn-block btn-secondary" style="margin: 0; font-size: 0.85rem; padding: 10px;" @click="resetSampleData">🔄 载入示例数据</button>
+          </div>
+        </div>
+
+        <!-- 喵喵记账专属数据通道 -->
+        <div style="margin-bottom: 14px; padding: 14px; background: #ECFDF5; border-radius: 16px; border: 1.5px solid #A7F3D0;">
+          <div style="font-weight: 700; color: #065F46; font-size: 0.9rem; margin-bottom: 4px;">🐾 喵喵记账专属数据通道 (629笔已就绪)</div>
+          <p style="font-size: 0.75rem; color: #047857; margin-bottom: 10px; line-height: 1.4;">已自动提取历史记账数据，无需翻找文件，点击下方按钮即可一键导入。</p>
+          <div style="display: flex; gap: 8px;">
+            <button class="btn-block btn-primary" style="margin: 0; font-size: 0.84rem; padding: 10px;" @click="loadMiaomiaoData">🚀 一键载入629笔历史</button>
+            <a href="喵喵记账_全部账单明细.xlsx" download="喵喵记账_全部账单明细.xlsx" class="btn-block btn-secondary" style="margin: 0; font-size: 0.84rem; padding: 10px; text-decoration: none; text-align: center;">📊 下载Excel</a>
+          </div>
+        </div>
+
+        <!-- PWA 安装指南 -->
+        <div style="margin-bottom: 14px; padding: 14px; background: #F0FDF4; border-radius: 16px; border: 1px solid #BBF7D0;">
+          <div style="font-weight: 700; color: #166534; font-size: 0.88rem; margin-bottom: 6px;">📱 手机桌面使用指引</div>
+          <p style="font-size: 0.76rem; color: #15803D; line-height: 1.5;">
+            1. 在手机浏览器中打开网页，点击菜单「<b>添加到主屏幕</b>」或「<b>安装应用</b>」<br>
+            2. 或直接安装 GitHub Releases 自动构建的最新安卓 APK，数据本地离线保存。
+          </p>
+        </div>
+
+        <!-- 危险操作 -->
+        <button class="btn-block btn-danger" style="margin: 0;" @click="clearAllDataPrompt">⚠️ 清空所有本地账本数据</button>
+      </div>
+    </div>
+
+    <!-- BUDGET EDIT MODAL (替代原生 prompt) -->
+    <div v-if="budgetEditModal.visible" class="modal-overlay" @click.self="budgetEditModal.visible = false">
+      <div class="sheet-container" style="padding: 22px 20px 28px 20px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
+          <h3 style="font-size: 1.05rem; font-weight: 700;">{{ budgetEditModal.title }}</h3>
+          <button class="close-btn" @click="budgetEditModal.visible = false">✕</button>
+        </div>
+        <div style="margin-bottom: 16px;">
+          <label style="font-size: 0.8rem; font-weight: 600; color: #475569;">月度预算额度 (元)</label>
+          <input
+            type="number"
+            step="0.01"
+            min="0"
+            v-model="budgetEditModal.value"
+            @keyup.enter="saveBudgetEdit"
+            placeholder="请输入金额"
+            style="width: 100%; padding: 12px 14px; border-radius: 14px; border: 1.5px solid #CBD5E1; margin-top: 6px; font-size: 1.2rem; font-weight: 800; color: #0F172A; outline: none;"
+          >
+        </div>
+        <button class="btn-block btn-primary" style="margin: 0;" @click="saveBudgetEdit">💾 保存预算</button>
       </div>
     </div>
 
@@ -1829,9 +1962,28 @@
         const searchQuery = ref('');
         const toast = ref('');
 
+        // Local timezone date helpers (fix UTC off-by-one bug in UTC+8 mornings)
+        const getLocalDateStr = (d = new Date()) => {
+          const y = d.getFullYear();
+          const m = String(d.getMonth() + 1).padStart(2, '0');
+          const day = String(d.getDate()).padStart(2, '0');
+          return `${y}-${m}-${day}`;
+        };
+
+        const parseLocalDate = (dateStr) => {
+          if (!dateStr) return new Date();
+          const parts = String(dateStr).split('-').map(Number);
+          if (parts.length === 3 && !parts.some(isNaN)) {
+            return new Date(parts[0], parts[1] - 1, parts[2]);
+          }
+          return new Date(dateStr);
+        };
+
         const currentDate = new Date();
         const currentYear = ref(currentDate.getFullYear());
         const currentMonth = ref(currentDate.getMonth() + 1);
+        const showSearchBar = ref(false);
+        const searchAllMonths = ref(false);
 
         // State loaded from LocalStorage
         const transactions = ref([]);
@@ -1848,11 +2000,21 @@
 
         // Modals & form state
         const showRecordModal = ref(false);
+        const editingRecordId = ref(null);
         const selectedItem = ref(null);
         const showAddAccountModal = ref(false);
         const editingAccount = ref(null);
         const showRecurringModal = ref(false);
         const showAddRecurringForm = ref(false);
+        const editingRecId = ref(null);
+        const showSettingsModal = ref(false);
+        const budgetEditModal = ref({
+          visible: false,
+          mode: 'total',
+          category: '',
+          title: '',
+          value: ''
+        });
         const statOrdersModal = ref({
           visible: false,
           title: '',
@@ -1881,7 +2043,7 @@
           category: '餐饮美食',
           accountId: 'wechat',
           targetAccountId: 'cmb',
-          date: new Date().toISOString().split('T')[0],
+          date: getLocalDateStr(),
           remark: ''
         });
 
@@ -1896,8 +2058,55 @@
           remark: ''
         });
 
+        // Smart Remark Memory: rank frequently used historical remarks first, then preset tags
         const currentQuickTags = computed(() => {
-          return CATEGORY_TAGS[currentForm.value.category] || ['日常开销', '个人消费', '朋友聚会'];
+          const formType = currentForm.value.type;
+          const formCategory = currentForm.value.category;
+          const inputText = (currentForm.value.remark || '').trim().toLowerCase();
+
+          const freqMap = {};
+          transactions.value.forEach(t => {
+            if (!t.remark) return;
+            const r = String(t.remark).trim();
+            if (!r || r.startsWith('[定时扣费]') || r.startsWith('[定时入账]')) return;
+            const isMatch = formType === 'transfer'
+              ? t.type === 'transfer'
+              : (t.type === formType && t.category === formCategory);
+            if (!isMatch) return;
+
+            if (!freqMap[r]) {
+              freqMap[r] = { text: r, count: 0, lastDate: '' };
+            }
+            freqMap[r].count += 1;
+            if (t.date && t.date > freqMap[r].lastDate) {
+              freqMap[r].lastDate = t.date;
+            }
+          });
+
+          const frequentList = Object.values(freqMap)
+            .sort((a, b) => (b.count - a.count) || b.lastDate.localeCompare(a.lastDate))
+            .slice(0, 12)
+            .map(item => ({ text: item.text, isFrequent: true, count: item.count }));
+
+          const presets = formType === 'transfer'
+            ? ['信用卡还款', '储蓄转存', '零钱提现', '账户调拨']
+            : (CATEGORY_TAGS[formCategory] || ['日常开销', '个人消费', '朋友聚会']);
+
+          const seen = new Set(frequentList.map(i => i.text));
+          const combined = [...frequentList];
+          presets.forEach(p => {
+            if (!seen.has(p)) {
+              seen.add(p);
+              combined.push({ text: p, isFrequent: false, count: 0 });
+            }
+          });
+
+          // If user is typing and hasn't already picked an exact match, filter matching suggestions first
+          if (inputText && !seen.has((currentForm.value.remark || '').trim())) {
+            const matched = combined.filter(item => item.text.toLowerCase().includes(inputText));
+            if (matched.length > 0) return matched;
+          }
+          return combined;
         });
 
         const showToast = (msg) => {
@@ -2010,19 +2219,24 @@
           };
         });
 
-        // Grouped for main list
+        // Grouped for main list (supports cross-month search & local date parsing)
         const filteredGroupedTransactions = computed(() => {
-          let list = currentMonthTransactions.value;
+          const isAllMonthsSearch = searchAllMonths.value && searchQuery.value.trim().length > 0;
+          let list = isAllMonthsSearch ? transactions.value : currentMonthTransactions.value;
           if (filterType.value !== 'all') {
             list = list.filter(t => t.type === filterType.value);
           }
-          if (searchQuery.value) {
-            const q = searchQuery.value.toLowerCase();
-            list = list.filter(t => (t.remark && t.remark.toLowerCase().includes(q)) || t.category.includes(q));
+          if (searchQuery.value && searchQuery.value.trim()) {
+            const q = searchQuery.value.trim().toLowerCase();
+            list = list.filter(t =>
+              (t.remark && t.remark.toLowerCase().includes(q)) ||
+              (t.category && t.category.toLowerCase().includes(q)) ||
+              String(t.amount).includes(q)
+            );
           }
 
           // Sort by date descending
-          list = [...list].sort((a, b) => new Date(b.date) - new Date(a.date));
+          list = [...list].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
 
           // Group by date
           const groups = [];
@@ -2031,10 +2245,11 @@
 
           list.forEach(item => {
             if (!map[item.date]) {
-              const d = new Date(item.date);
+              const d = parseLocalDate(item.date);
+              const showYear = isAllMonthsSearch && d.getFullYear() !== currentYear.value;
               const g = {
                 date: item.date,
-                dateStr: `${d.getMonth() + 1}月${d.getDate()}日`,
+                dateStr: showYear ? `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日` : `${d.getMonth() + 1}月${d.getDate()}日`,
                 weekday: weekdays[d.getDay()],
                 totalExpense: 0,
                 totalIncome: 0,
@@ -2089,7 +2304,22 @@
           }
         };
 
+        const applyBalanceDelta = (record, direction) => {
+          const amt = Number(record.amount) || 0;
+          const srcAcc = accounts.value.find(a => a.id === record.accountId);
+          if (record.type === 'expense' && srcAcc) {
+            srcAcc.balance = Math.round((Number(srcAcc.balance) - direction * amt) * 100) / 100;
+          } else if (record.type === 'income' && srcAcc) {
+            srcAcc.balance = Math.round((Number(srcAcc.balance) + direction * amt) * 100) / 100;
+          } else if (record.type === 'transfer') {
+            const dstAcc = accounts.value.find(a => a.id === record.targetAccountId);
+            if (srcAcc) srcAcc.balance = Math.round((Number(srcAcc.balance) - direction * amt) * 100) / 100;
+            if (dstAcc) dstAcc.balance = Math.round((Number(dstAcc.balance) + direction * amt) * 100) / 100;
+          }
+        };
+
         const openAddModal = () => {
+          editingRecordId.value = null;
           keyExpr.value = '';
           currentForm.value = {
             id: 't_' + Date.now(),
@@ -2097,11 +2327,34 @@
             amount: 0,
             category: EXPENSE_CATEGORIES[0].name,
             accountId: accounts.value[0]?.id || 'wechat',
-            targetAccountId: accounts.value[1]?.id || 'cmb',
-            date: new Date().toISOString().split('T')[0],
+            targetAccountId: accounts.value[1]?.id || accounts.value[0]?.id || 'cmb',
+            date: getLocalDateStr(),
             remark: ''
           };
           showRecordModal.value = true;
+        };
+
+        const openEditRecord = (item) => {
+          if (!item) return;
+          editingRecordId.value = item.id;
+          keyExpr.value = String(Number(item.amount || 0));
+          currentForm.value = {
+            id: item.id,
+            type: item.type || 'expense',
+            amount: Number(item.amount) || 0,
+            category: item.category || (item.type === 'income' ? INCOME_CATEGORIES[0].name : EXPENSE_CATEGORIES[0].name),
+            accountId: item.accountId || accounts.value[0]?.id || 'wechat',
+            targetAccountId: item.targetAccountId || accounts.value[1]?.id || accounts.value[0]?.id || 'cmb',
+            date: item.date || getLocalDateStr(),
+            remark: item.remark || ''
+          };
+          selectedItem.value = null;
+          showRecordModal.value = true;
+        };
+
+        const closeRecordModal = () => {
+          showRecordModal.value = false;
+          editingRecordId.value = null;
         };
 
         const switchFormType = (type) => {
@@ -2128,26 +2381,38 @@
             return;
           }
 
+          if (currentForm.value.type === 'transfer' && currentForm.value.accountId === currentForm.value.targetAccountId) {
+            showToast('转出和转入账户不能相同！');
+            return;
+          }
+
           const record = {
             ...currentForm.value,
+            date: currentForm.value.date || getLocalDateStr(),
+            remark: (currentForm.value.remark || '').trim(),
             amount: Number(finalAmount.toFixed(2))
           };
 
-          // Update balances
-          const srcAcc = accounts.value.find(a => a.id === record.accountId);
-          if (record.type === 'expense' && srcAcc) {
-            srcAcc.balance = Math.round((Number(srcAcc.balance) - record.amount) * 100) / 100;
-          } else if (record.type === 'income' && srcAcc) {
-            srcAcc.balance = Math.round((Number(srcAcc.balance) + record.amount) * 100) / 100;
-          } else if (record.type === 'transfer') {
-            const dstAcc = accounts.value.find(a => a.id === record.targetAccountId);
-            if (srcAcc) srcAcc.balance = Math.round((Number(srcAcc.balance) - record.amount) * 100) / 100;
-            if (dstAcc) dstAcc.balance = Math.round((Number(dstAcc.balance) + record.amount) * 100) / 100;
+          if (editingRecordId.value) {
+            const idx = transactions.value.findIndex(t => t.id === editingRecordId.value);
+            if (idx !== -1) {
+              const oldRecord = transactions.value[idx];
+              applyBalanceDelta(oldRecord, -1);
+              applyBalanceDelta(record, 1);
+              transactions.value[idx] = record;
+              saveData();
+              showRecordModal.value = false;
+              editingRecordId.value = null;
+              showToast('修改已保存！');
+              return;
+            }
           }
 
+          applyBalanceDelta(record, 1);
           transactions.value.unshift(record);
           saveData();
           showRecordModal.value = false;
+          editingRecordId.value = null;
           showToast('记账成功！');
         };
 
@@ -2157,18 +2422,7 @@
 
         const deleteItem = (item) => {
           if (!confirm('确定删除该笔记录吗？')) return;
-          // Rollback balance
-          const srcAcc = accounts.value.find(a => a.id === item.accountId);
-          if (item.type === 'expense' && srcAcc) {
-            srcAcc.balance = Math.round((Number(srcAcc.balance) + item.amount) * 100) / 100;
-          } else if (item.type === 'income' && srcAcc) {
-            srcAcc.balance = Math.round((Number(srcAcc.balance) - item.amount) * 100) / 100;
-          } else if (item.type === 'transfer') {
-            const dstAcc = accounts.value.find(a => a.id === item.targetAccountId);
-            if (srcAcc) srcAcc.balance = Math.round((Number(srcAcc.balance) + item.amount) * 100) / 100;
-            if (dstAcc) dstAcc.balance = Math.round((Number(dstAcc.balance) - item.amount) * 100) / 100;
-          }
-
+          applyBalanceDelta(item, -1);
           transactions.value = transactions.value.filter(t => t.id !== item.id);
           saveData();
           selectedItem.value = null;
@@ -2274,15 +2528,26 @@
           return (budgetData.value.monthlyLimit || 0) - monthStats.value.expense;
         });
 
-        const remainingDaysInMonth = computed(() => {
+        const monthRelation = computed(() => {
           const now = new Date();
-          const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-          return Math.max(1, lastDay - now.getDate());
+          const y = now.getFullYear();
+          const m = now.getMonth() + 1;
+          if (currentYear.value < y || (currentYear.value === y && currentMonth.value < m)) return 'past';
+          if (currentYear.value > y || (currentYear.value === y && currentMonth.value > m)) return 'future';
+          return 'current';
+        });
+
+        const remainingDaysInMonth = computed(() => {
+          const daysInSelected = new Date(currentYear.value, currentMonth.value, 0).getDate();
+          if (monthRelation.value === 'past') return 0;
+          if (monthRelation.value === 'future') return daysInSelected;
+          const now = new Date();
+          return Math.max(1, daysInSelected - now.getDate());
         });
 
         const dailyBudgetAllowance = computed(() => {
           const rem = remainingBudget.value;
-          if (rem <= 0) return 0;
+          if (rem <= 0 || remainingDaysInMonth.value <= 0) return 0;
           return rem / remainingDaysInMonth.value;
         });
 
@@ -2310,21 +2575,40 @@
         });
 
         const setBudgetPrompt = () => {
-          const val = prompt('请输入当月总预算额度 (元):', budgetData.value.monthlyLimit);
-          if (val && !isNaN(val)) {
-            budgetData.value.monthlyLimit = parseFloat(val);
-            saveData();
-            showToast('总预算已更新');
-          }
+          budgetEditModal.value = {
+            visible: true,
+            mode: 'total',
+            category: '',
+            title: '调整当月总预算',
+            value: String(budgetData.value.monthlyLimit ?? '')
+          };
         };
 
         const setCatBudgetPrompt = (cat) => {
-          const val = prompt(`请设置 [${cat.name}] 的月度预算 (元):`, cat.limit);
-          if (val && !isNaN(val)) {
-            budgetData.value.categoryLimits[cat.name] = parseFloat(val);
-            saveData();
+          budgetEditModal.value = {
+            visible: true,
+            mode: 'category',
+            category: cat.name,
+            title: `设置「${cat.name}」月度预算`,
+            value: String(cat.limit ?? '')
+          };
+        };
+
+        const saveBudgetEdit = () => {
+          const parsed = parseFloat(budgetEditModal.value.value);
+          if (isNaN(parsed) || parsed < 0) {
+            showToast('请输入有效的预算金额');
+            return;
+          }
+          if (budgetEditModal.value.mode === 'total') {
+            budgetData.value.monthlyLimit = parsed;
+            showToast('总预算已更新');
+          } else if (budgetEditModal.value.category) {
+            budgetData.value.categoryLimits[budgetEditModal.value.category] = parsed;
             showToast('分类预算已更新');
           }
+          saveData();
+          budgetEditModal.value.visible = false;
         };
 
         // Assets computations
@@ -2394,13 +2678,68 @@
           showToast(`已成功删除账户【${acc.name}】`);
         };
 
+        const resetRecurringForm = () => {
+          editingRecId.value = null;
+          newRecForm.value = {
+            name: '',
+            type: 'expense',
+            amount: '',
+            category: '日常居家',
+            accountId: accounts.value[0]?.id || 'wechat',
+            frequency: 'monthly',
+            dayOfMonth: 20,
+            remark: ''
+          };
+        };
+
         const openRecurringModal = () => {
+          resetRecurringForm();
           showAddRecurringForm.value = false;
           showRecurringModal.value = true;
         };
 
+        const openNewRecurringForm = () => {
+          resetRecurringForm();
+          showAddRecurringForm.value = true;
+        };
+
+        const openEditRecurringTask = (task) => {
+          editingRecId.value = task.id;
+          newRecForm.value = {
+            name: task.name,
+            type: task.type,
+            amount: task.amount,
+            category: task.category,
+            accountId: task.accountId || accounts.value[0]?.id || 'wechat',
+            frequency: task.frequency || 'monthly',
+            dayOfMonth: task.dayOfMonth || 1,
+            remark: task.remark || ''
+          };
+          showAddRecurringForm.value = true;
+        };
+
+        const cancelRecurringForm = () => {
+          resetRecurringForm();
+          showAddRecurringForm.value = false;
+        };
+
+        const switchRecurringType = (type) => {
+          newRecForm.value.type = type;
+          const validList = type === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES;
+          if (!validList.some(c => c.name === newRecForm.value.category)) {
+            newRecForm.value.category = validList[0].name;
+          }
+        };
+
+        const toggleRecurringTask = (task) => {
+          task.enabled = task.enabled === false ? true : false;
+          saveData();
+          showToast(task.enabled ? `已启用「${task.name}」` : `已暂停「${task.name}」`);
+          if (task.enabled) checkRecurringTasks();
+        };
+
         const saveNewRecurringTask = () => {
-          if (!newRecForm.value.name) {
+          if (!newRecForm.value.name || !newRecForm.value.name.trim()) {
             showToast('请输入任务名称');
             return;
           }
@@ -2408,33 +2747,54 @@
             showToast('请输入有效的金额');
             return;
           }
-          recurringTasks.value.unshift({
-            id: 'rec_' + Date.now(),
-            name: newRecForm.value.name,
+          const payload = {
+            name: newRecForm.value.name.trim(),
             type: newRecForm.value.type,
             amount: parseFloat(newRecForm.value.amount),
             category: newRecForm.value.category,
             accountId: newRecForm.value.accountId || accounts.value[0]?.id || 'wechat',
             frequency: newRecForm.value.frequency,
             dayOfMonth: parseInt(newRecForm.value.dayOfMonth, 10) || 1,
-            remark: newRecForm.value.remark || '',
+            remark: (newRecForm.value.remark || '').trim()
+          };
+
+          if (editingRecId.value) {
+            const idx = recurringTasks.value.findIndex(t => t.id === editingRecId.value);
+            if (idx !== -1) {
+              recurringTasks.value[idx] = {
+                ...recurringTasks.value[idx],
+                ...payload
+              };
+              saveData();
+              cancelRecurringForm();
+              showToast('定时任务已更新！');
+              checkRecurringTasks();
+              return;
+            }
+          }
+
+          recurringTasks.value.unshift({
+            id: 'rec_' + Date.now(),
+            ...payload,
+            enabled: true,
             lastExecutedDate: ''
           });
           saveData();
-          showAddRecurringForm.value = false;
+          cancelRecurringForm();
           showToast('定时任务已添加！');
           checkRecurringTasks();
         };
 
         const executeRecurringTask = (task, dateStr, isAuto = false) => {
           const amt = Number(task.amount);
+          const execDate = dateStr || getLocalDateStr();
           const rec = {
             id: 't_rec_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
             type: task.type,
             amount: amt,
             category: task.category,
             accountId: task.accountId,
-            date: dateStr || new Date().toISOString().split('T')[0],
+            date: execDate,
             remark: `[定时${task.type === 'expense' ? '扣费' : '入账'}] ${task.name}` + (task.remark ? ` - ${task.remark}` : '')
           };
 
@@ -2446,7 +2806,7 @@
           }
 
           transactions.value.unshift(rec);
-          task.lastExecutedDate = dateStr || new Date().toISOString().split('T')[0];
+          task.lastExecutedDate = execDate;
           saveData();
 
           if (!isAuto) {
@@ -2455,7 +2815,7 @@
         };
 
         const manualRunTask = (task) => {
-          executeRecurringTask(task, new Date().toISOString().split('T')[0], false);
+          executeRecurringTask(task, getLocalDateStr(), false);
         };
 
         const deleteRecurringTask = (task) => {
@@ -2467,15 +2827,19 @@
 
         const checkRecurringTasks = () => {
           const now = new Date();
-          const todayStr = now.toISOString().split('T')[0];
+          const todayStr = getLocalDateStr(now);
           const currentDay = now.getDate();
+          const daysInCurrentMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
           const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
           let count = 0;
           recurringTasks.value.forEach(task => {
+            if (task.enabled === false) return;
             let shouldRun = false;
             if (task.frequency === 'monthly') {
-              if (currentDay >= task.dayOfMonth) {
+              // Fix 29/30/31 day bug: clamp target day to the actual last day of the current month
+              const effectiveDay = Math.min(Number(task.dayOfMonth) || 1, daysInCurrentMonth);
+              if (currentDay >= effectiveDay) {
                 if (!task.lastExecutedDate || !task.lastExecutedDate.startsWith(currentYearMonth)) {
                   shouldRun = true;
                 }
@@ -2558,19 +2922,20 @@
           showToast('新账户添加成功');
         };
 
-        // Data Export & Import
+        // Data Export & Import (includes recurringTasks)
         const exportJSON = () => {
           const data = {
             transactions: transactions.value,
             accounts: accounts.value,
             budget: budgetData.value,
+            recurringTasks: recurringTasks.value,
             exportAt: new Date().toISOString()
           };
           const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = `清爽记账_备份_${new Date().toISOString().split('T')[0]}.json`;
+          a.download = `清爽记账_备份_${getLocalDateStr()}.json`;
           a.click();
           URL.revokeObjectURL(url);
           showToast('数据备份已导出下载');
@@ -2591,6 +2956,7 @@
                 transactions.value = data.transactions;
                 if (data.accounts) accounts.value = data.accounts;
                 if (data.budget) budgetData.value = data.budget;
+                if (Array.isArray(data.recurringTasks)) recurringTasks.value = data.recurringTasks;
                 saveData();
                 showToast('数据恢复成功！');
               } else {
@@ -2598,6 +2964,8 @@
               }
             } catch (err) {
               showToast('导入失败：JSON解析错误');
+            } finally {
+              event.target.value = '';
             }
           };
           reader.readAsText(file);
@@ -2615,7 +2983,7 @@
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = `账单流水_${new Date().toISOString().split('T')[0]}.csv`;
+          a.download = `账单流水_${getLocalDateStr()}.csv`;
           a.click();
           URL.revokeObjectURL(url);
           showToast('Excel CSV 流水已导出');
@@ -2689,25 +3057,24 @@
         const setFormDateOffset = (offset) => {
           const d = new Date();
           d.setDate(d.getDate() + offset);
-          currentForm.value.date = d.toISOString().split('T')[0];
+          currentForm.value.date = getLocalDateStr(d);
         };
 
         const isToday = (dateStr) => {
-          return dateStr === new Date().toISOString().split('T')[0];
+          return dateStr === getLocalDateStr();
         };
 
         const isYesterday = (dateStr) => {
           const d = new Date();
           d.setDate(d.getDate() - 1);
-          return dateStr === d.toISOString().split('T')[0];
+          return dateStr === getLocalDateStr(d);
         };
 
-        const promptSearch = () => {
-          if (searchQuery.value) {
+        const toggleSearchBar = () => {
+          showSearchBar.value = !showSearchBar.value;
+          if (!showSearchBar.value) {
             searchQuery.value = '';
-          } else {
-            const q = prompt('请输入要搜索的分类或备注关键字:');
-            if (q) searchQuery.value = q;
+            searchAllMonths.value = false;
           }
         };
 
@@ -2723,8 +3090,13 @@
           accounts,
           budgetData,
           showRecordModal,
+          editingRecordId,
           selectedItem,
           showAddAccountModal,
+          showSettingsModal,
+          budgetEditModal,
+          showSearchBar,
+          searchAllMonths,
           fileInput,
           currentForm,
           keyExpr,
@@ -2740,6 +3112,8 @@
           filteredGroupedTransactions,
           pressKey,
           openAddModal,
+          openEditRecord,
+          closeRecordModal,
           switchFormType,
           selectCategory,
           cycleAccount,
@@ -2754,11 +3128,13 @@
           statDailyBars,
           budgetPercent,
           remainingBudget,
+          monthRelation,
           remainingDaysInMonth,
           dailyBudgetAllowance,
           categoryBudgetList,
           setBudgetPrompt,
           setCatBudgetPrompt,
+          saveBudgetEdit,
           totalAssets,
           totalLiabilities,
           netAssets,
@@ -2778,8 +3154,14 @@
           recurringTasks,
           showRecurringModal,
           showAddRecurringForm,
+          editingRecId,
           newRecForm,
           openRecurringModal,
+          openNewRecurringForm,
+          openEditRecurringTask,
+          cancelRecurringForm,
+          switchRecurringType,
+          toggleRecurringTask,
           saveNewRecurringTask,
           manualRunTask,
           deleteRecurringTask,
@@ -2800,7 +3182,7 @@
           setFormDateOffset,
           isToday,
           isYesterday,
-          promptSearch,
+          toggleSearchBar,
           formatNumber
         };
       }
