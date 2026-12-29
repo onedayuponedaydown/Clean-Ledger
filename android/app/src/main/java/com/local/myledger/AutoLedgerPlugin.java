@@ -2,6 +2,11 @@ package com.local.myledger;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationManager;
+import android.app.NotificationChannel;
+import android.content.ComponentName;
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -16,9 +21,6 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -62,22 +64,19 @@ public class AutoLedgerPlugin extends Plugin {
     @PluginMethod
     public void checkPermission(PluginCall call) {
         Context ctx = getContext();
-        String enabledListeners = Settings.Secure.getString(
-            ctx.getContentResolver(),
-            "enabled_notification_listeners"
-        );
-        boolean listenerEnabled = enabledListeners != null && enabledListeners.contains(ctx.getPackageName());
-
-        boolean postNotificationGranted = true;
-        if (Build.VERSION.SDK_INT >= 33) {
-            postNotificationGranted = ContextCompat.checkSelfPermission(
-                ctx,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED;
+        NotificationManager manager = ctx.getSystemService(NotificationManager.class);
+        ComponentName listener = new ComponentName(ctx, PaymentNotificationListener.class);
+        boolean listenerEnabled = Build.VERSION.SDK_INT >= 27
+            ? manager.isNotificationListenerAccessGranted(listener)
+            : NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.getPackageName());
+        if (listenerEnabled && !PaymentNotificationListener.connected) {
+            PaymentNotificationListener.reconnect(ctx);
         }
+        boolean postNotificationGranted = manager.areNotificationsEnabled();
 
         JSObject ret = new JSObject();
         ret.put("granted", listenerEnabled);
+        ret.put("connected", PaymentNotificationListener.connected);
         ret.put("postNotificationGranted", postNotificationGranted);
         call.resolve(ret);
     }
@@ -178,26 +177,32 @@ public class AutoLedgerPlugin extends Plugin {
     }
 
     @PluginMethod
-    public void addTestPayment(PluginCall call) {
-        long now = System.currentTimeMillis();
-        String dateStr = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(new Date(now));
+    public void testListener(PluginCall call) {
+        Context ctx = getContext();
+        NotificationManager manager = ctx.getSystemService(NotificationManager.class);
+        String channel = PaymentNotificationListener.PROBE_TAG;
         try {
-            JSONObject item = new JSONObject();
-            item.put("id", "auto_test_" + now);
-            item.put("type", "expense");
-            item.put("amount", 28.50);
-            item.put("source", "支付宝");
-            item.put("packageName", "com.eg.android.AlipayGphone");
-            item.put("remark", "瑞幸咖啡");
-            item.put("rawText", "支付宝付款成功 ¥28.50 收款方：瑞幸咖啡");
-            item.put("date", dateStr);
-            item.put("timestamp", now);
-
-            PaymentNotificationListener.enqueuePending(getContext(), item);
-            notifyPaymentDetected(item);
-            call.resolve(JSObject.fromJSONObject(item));
-        } catch (Exception e) {
-            call.reject(e.getMessage());
+            if (!manager.areNotificationsEnabled()) {
+                call.reject("请先开启提醒通知再自检");
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= 26) {
+                manager.createNotificationChannel(new NotificationChannel(
+                    channel, "监听自检", NotificationManager.IMPORTANCE_DEFAULT));
+                if (manager.getNotificationChannel(channel).getImportance() == NotificationManager.IMPORTANCE_NONE) {
+                    call.reject("请开启监听自检通知渠道");
+                    return;
+                }
+            }
+            manager.notify(channel, 1, new NotificationCompat.Builder(ctx, channel)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle("清爽记账监听自检")
+                .setContentText("此通知不会生成账单")
+                .setTimeoutAfter(8000)
+                .build());
+            call.resolve();
+        } catch (RuntimeException e) {
+            call.reject("无法发送自检通知，请检查通知权限");
         }
     }
 }

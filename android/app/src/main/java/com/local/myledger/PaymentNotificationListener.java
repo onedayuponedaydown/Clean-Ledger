@@ -5,6 +5,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -51,34 +52,74 @@ public class PaymentNotificationListener extends NotificationListenerService {
     private static String lastSignature = "";
     private static long lastTimestamp = 0L;
 
+    static volatile boolean connected;
+    static final String PROBE_TAG = "ledger_listener_probe";
+
+    private static long lastRebind = -30000L;
+
+    static synchronized void reconnect(Context context) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (connected || now - lastRebind < 30000L) return;
+        lastRebind = now;
+        try {
+            requestRebind(new ComponentName(context, PaymentNotificationListener.class));
+        } catch (RuntimeException e) {
+            appendDebugLog(context, "系统", "", "重连失败，请重新授权");
+        }
+    }
+
+    @Override
+    public void onListenerConnected() {
+        connected = true;
+        appendDebugLog(this, "系统", "", "监听已连接");
+    }
+
+    @Override
+    public void onListenerDisconnected() {
+        connected = false;
+        appendDebugLog(this, "系统", "", "监听断开，尝试重连");
+        reconnect(this);
+    }
+
+    @Override
+    public void onDestroy() {
+        connected = false;
+        super.onDestroy();
+    }
+
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         if (sbn == null) return;
         String pkg = sbn.getPackageName();
-        if (pkg == null || pkg.equals(getPackageName())) return;
+        if (pkg == null) return;
+        if (pkg.equals(getPackageName())) {
+            if (PROBE_TAG.equals(sbn.getTag())) {
+                appendDebugLog(this, "系统", "", "自检通过，已收到测试通知");
+                getSystemService(NotificationManager.class).cancel(PROBE_TAG, sbn.getId());
+            }
+            return;
+        }
 
         Notification notification = sbn.getNotification();
-        if (notification == null || notification.extras == null) return;
-
-        Bundle extras = notification.extras;
-        String title = safeString(extras.getCharSequence(Notification.EXTRA_TITLE));
-        String text = safeString(extras.getCharSequence(Notification.EXTRA_TEXT));
-        String bigText = safeString(extras.getCharSequence(Notification.EXTRA_BIG_TEXT));
-        String body = bigText.length() > text.length() ? bigText : text;
+        Bundle extras = notification == null ? null : notification.extras;
+        String title = extras == null ? "" : safeString(extras.getCharSequence(Notification.EXTRA_TITLE));
+        String body = notificationBody(extras);
         String fullText = (title + " " + body).trim();
-        if (fullText.isEmpty()) return;
-
         String sourceLabel = resolveSourceLabel(pkg, fullText);
         if (sourceLabel == null) return;
+        if (fullText.isEmpty()) {
+            appendDebugLog(this, sourceLabel, "", "通知没有可读内容");
+            return;
+        }
 
         if (!looksLikePayment(pkg, fullText)) {
-            appendDebugLog(this, sourceLabel, fullText, "跳过(非支付关键词)");
+            appendDebugLog(this, sourceLabel, "", "跳过(非支付关键词)");
             return;
         }
 
         Double amount = extractAmount(pkg, fullText);
         if (amount == null || amount <= 0.0 || amount > 10000000.0) {
-            appendDebugLog(this, sourceLabel, fullText, "跳过(未提取到金额)");
+            appendDebugLog(this, sourceLabel, "", "跳过(未提取到金额)");
             return;
         }
 
@@ -107,11 +148,35 @@ public class PaymentNotificationListener extends NotificationListenerService {
             item.put("timestamp", now);
 
             enqueuePending(this, item);
-            appendDebugLog(this, sourceLabel, fullText, "已识别 ¥" + String.format(Locale.US, "%.2f", amount));
+            appendDebugLog(this, sourceLabel, "", "已识别 ¥" + String.format(Locale.US, "%.2f", amount));
             AutoLedgerPlugin.notifyPaymentDetected(item);
             showConfirmNotification(item);
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            appendDebugLog(this, sourceLabel, "", "处理异常 " + e.getClass().getSimpleName());
         }
+    }
+
+    private String notificationBody(Bundle extras) {
+        if (extras == null) return "";
+        // Only inspect the latest message, never scan earlier payments in a conversation.
+        android.os.Parcelable[] messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES);
+        if (messages != null && messages.length > 0 && messages[messages.length - 1] instanceof Bundle) {
+            String latest = safeString(((Bundle) messages[messages.length - 1]).getCharSequence("text"));
+            if (!latest.isEmpty()) return latest;
+        }
+        String text = safeString(extras.getCharSequence(Notification.EXTRA_TEXT));
+        String big = safeString(extras.getCharSequence(Notification.EXTRA_BIG_TEXT));
+        if (!big.isEmpty()) {
+            if (big.contains(text)) return big;
+            if (text.contains(big)) return text;
+            return text + " " + big;
+        }
+        CharSequence[] lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
+        if (lines != null && lines.length > 0) {
+            String latest = safeString(lines[lines.length - 1]);
+            if (!latest.isEmpty()) return latest;
+        }
+        return text;
     }
 
     private String safeString(CharSequence cs) {
@@ -138,7 +203,7 @@ public class PaymentNotificationListener extends NotificationListenerService {
     }
 
     private boolean looksLikePayment(String pkg, String text) {
-        if (containsAny(text, "验证码", "校验码", "动态密码", "登录", "广告", "优惠券", "立减金", "签到", "红包封面")) {
+        if (containsAny(text, "支付失败", "付款失败", "扣款失败", "支付已取消", "待支付", "验证码", "校验码", "动态密码", "登录", "广告", "优惠券", "立减金", "签到", "红包封面")) {
             return false;
         }
         if ("com.tencent.mm".equals(pkg)) {
@@ -157,7 +222,7 @@ public class PaymentNotificationListener extends NotificationListenerService {
     }
 
     private boolean isIncomeText(String text) {
-        return containsAny(text, "收款", "到账", "入账", "收入", "退款", "退回", "转入", "工资", "奖金");
+        return containsAny(text.replace("收款方", "").replace("收款人", ""), "收款", "到账", "入账", "收入", "退款", "退回", "转入", "工资", "奖金");
     }
 
     private boolean containsAny(String text, String... keywords) {

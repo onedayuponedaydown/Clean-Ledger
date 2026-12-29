@@ -1878,12 +1878,12 @@
             <span
               class="item-acc-tag"
               :style="{
-                background: autoLedgerStatus.granted ? '#DCFCE7' : '#FEE2E2',
-                color: autoLedgerStatus.granted ? '#166534' : '#991B1B',
+                background: autoLedgerStatus.connected ? '#DCFCE7' : '#FEE2E2',
+                color: autoLedgerStatus.connected ? '#166534' : '#991B1B',
                 fontWeight: '700'
               }"
             >
-              {{ isNativeAutoLedger ? (autoLedgerStatus.granted ? '已开启监听' : '未授权') : '仅安卓APK可用' }}
+              {{ isNativeAutoLedger ? (autoLedgerStatus.connected ? '监听已连接' : (autoLedgerStatus.granted ? '已授权，未连接' : '未授权')) : '仅安卓APK可用' }}
             </span>
           </div>
           <p style="font-size: 0.74rem; color: #4338CA; line-height: 1.45; margin-bottom: 10px;">
@@ -1932,11 +1932,14 @@
               }"
               @click="triggerTestAutoPayment"
             >
-              🧪 模拟支付测试
+              {{ isNativeAutoLedger ? '发送系统通知自检' : '模拟选卡测试' }}
             </button>
           </div>
 
           <div v-if="isNativeAutoLedger" style="margin-top: 10px;">
+            <p style="font-size: 0.75rem; color: #4338CA;">
+              {{ probeStatus || '自检只验证系统通知能否送达，不会生成账单。付款需在通知栏显示金额。' }}
+            </p>
             <button
               type="button"
               style="border: none; background: transparent; color: #4338CA; font-size: 0.75rem; font-weight: 700; cursor: pointer; padding: 2px 0;"
@@ -1946,7 +1949,7 @@
             </button>
             <div v-if="showAutoDebugLogs" style="margin-top: 6px; background: #FFFFFF; border-radius: 10px; border: 1px solid #C7D2FE; padding: 8px; max-height: 150px; overflow-y: auto; font-size: 0.72rem; color: #334155;">
               <div v-if="autoDebugLogs.length === 0" style="color: #94A3B8; text-align: center; padding: 6px 0;">
-                暂无监听记录（若已付款但此处为空，请检查系统是否关闭或重置了「通知使用权」）
+                暂无记录。自检后若未出现“自检通过”，请在系统设置中关闭再开启通知使用权。
               </div>
               <div v-for="(log, idx) in autoDebugLogs" :key="idx" style="padding: 5px 0; border-bottom: 1px solid #F1F5F9;">
                 <div style="display: flex; justify-content: space-between; font-weight: 700;">
@@ -2268,6 +2271,7 @@
         const autoLedgerStatus = ref({ granted: false, postNotificationGranted: true });
         const showAutoDebugLogs = ref(false);
         const autoDebugLogs = ref([]);
+        const probeStatus = ref('');
         const getAutoLedgerPlugin = () => window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AutoLedger ? window.Capacitor.Plugins.AutoLedger : null;
         const isNativeAutoLedger = computed(() => Boolean(getAutoLedgerPlugin()));
         const budgetEditModal = ref({
@@ -2485,6 +2489,7 @@
 
         const openPendingConfirmModal = () => {
           if (pendingPayments.value.length === 0) return;
+          showSettingsModal.value = false;
           loadPendingFormFromItem(pendingPayments.value[0]);
           showPendingConfirmModal.value = true;
         };
@@ -2505,6 +2510,7 @@
             const res = await plugin.checkPermission();
             autoLedgerStatus.value = {
               granted: Boolean(res && res.granted),
+              connected: Boolean(res && res.connected),
               postNotificationGranted: res && res.postNotificationGranted !== false
             };
           } catch (e) {}
@@ -2545,30 +2551,52 @@
           } catch (e) {}
         };
 
-        const toggleAutoDebugLogs = async () => {
-          showAutoDebugLogs.value = !showAutoDebugLogs.value;
-          if (!showAutoDebugLogs.value) return;
+        const refreshAutoDebugLogs = async () => {
           const plugin = getAutoLedgerPlugin();
-          if (!plugin || typeof plugin.getDebugLogs !== 'function') return;
+          if (!plugin || !showAutoDebugLogs.value) return;
           try {
             const res = await plugin.getDebugLogs();
-            autoDebugLogs.value = (res && Array.isArray(res.logs)) ? res.logs : [];
-          } catch (e) {}
+            autoDebugLogs.value = Array.isArray(res.logs) ? res.logs : [];
+          } catch (e) {
+            probeStatus.value = '读取监听日志失败，请检查 APK 版本';
+          }
         };
+        const toggleAutoDebugLogs = () => {
+          showAutoDebugLogs.value = !showAutoDebugLogs.value;
+          refreshAutoDebugLogs();
+        };
+
+        watch(showSettingsModal, (visible, _, onCleanup) => {
+          if (!visible || !getAutoLedgerPlugin()) return;
+          const refresh = () => {
+            if (document.visibilityState !== 'visible') return;
+            refreshAutoLedgerPermission();
+            refreshAutoDebugLogs();
+          };
+          refresh();
+          const timer = setInterval(refresh, 3000);
+          onCleanup(() => clearInterval(timer));
+        });
 
         const triggerTestAutoPayment = async () => {
           const plugin = getAutoLedgerPlugin();
-          showSettingsModal.value = false;
           if (plugin) {
-            try {
-              const item = await plugin.addTestPayment();
-              if (item && !pendingPayments.value.some(p => p.id === item.id)) {
-                pendingPayments.value.unshift(item);
-              }
-              openPendingConfirmModal();
+            await refreshAutoLedgerPermission();
+            showAutoDebugLogs.value = true;
+            if (!autoLedgerStatus.value.granted) {
+              probeStatus.value = '请先开启通知使用权';
               return;
-            } catch (e) {}
+            }
+            try {
+              await plugin.testListener();
+              probeStatus.value = '请核对下方本次自检时间。若 8 秒后仍无新记录，请关闭再开启通知使用权。';
+              await refreshAutoDebugLogs();
+            } catch (e) {
+              probeStatus.value = e.message || '发送自检通知失败';
+            }
+            return;
           }
+          showSettingsModal.value = false;
           const mockItem = {
             id: 'auto_web_test_' + Date.now(),
             type: 'expense',
@@ -3608,6 +3636,7 @@
           autoLedgerStatus,
           showAutoDebugLogs,
           autoDebugLogs,
+          probeStatus,
           toggleAutoDebugLogs,
           isNativeAutoLedger,
           saveAutoLedgerPrefs,
