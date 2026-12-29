@@ -1,6 +1,7 @@
 package com.local.myledger;
 
 import android.os.Bundle;
+import androidx.activity.OnBackPressedCallback;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -20,8 +21,22 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        boolean preview = "com.local.myledger.preview".equals(getPackageName());
+        unlocked = preview;
         registerPlugin(AutoLedgerPlugin.class);
         super.onCreate(savedInstanceState);
+        if (preview) {
+            getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+                @Override public void handleOnBackPressed() {
+                    bridge.getWebView().evaluateJavascript(
+                        "window.ledgerBack ? window.ledgerBack() : false",
+                        result -> {
+                            if (!"true".equals(result)) moveTaskToBack(true);
+                        });
+                }
+            });
+            return;
+        }
         curtain = new Button(this);
         curtain.setBackgroundColor(0xffeef2ff);
         curtain.setText("清爽记账 · 点击解锁");
@@ -64,9 +79,11 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override public void onStop() {
-        unlocked = false;
-        curtain.setVisibility(View.VISIBLE);
-        bridge.getWebView().setVisibility(View.INVISIBLE);
+        if (curtain != null) {
+            unlocked = false;
+            curtain.setVisibility(View.VISIBLE);
+            bridge.getWebView().setVisibility(View.INVISIBLE);
+        }
         super.onStop();
     }
 }

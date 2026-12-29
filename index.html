@@ -2701,6 +2701,32 @@
             refreshAutoLedgerPermission();
             syncPendingPayments(true);
           });
+          let backDeadline = 0;
+          window.ledgerBack = () => {
+            const password = document.getElementById('passwordLayer');
+            const overlays = document.querySelectorAll('#app .modal-overlay');
+            if (!password.hidden) {
+              password.querySelector('[name=cancelButton]').click();
+            } else if (overlays.length) {
+              overlays[overlays.length - 1].click();
+            } else if (activeTab.value !== 'records') {
+              activeTab.value = 'records';
+            } else if (showSearchBar.value) {
+              toggleSearchBar();
+            } else {
+              const now = Date.now();
+              if (now < backDeadline) {
+                backDeadline = 0;
+                return false;
+              }
+              backDeadline = now + 2000;
+              showToast('再按一次返回键切到后台');
+              return true;
+            }
+            backDeadline = 0;
+            return true;
+          };
+          document.addEventListener('visibilitychange', () => { backDeadline = 0; });
           checkRecurringTasks();
           refreshAutoLedgerPermission();
           syncPendingPayments(true);
